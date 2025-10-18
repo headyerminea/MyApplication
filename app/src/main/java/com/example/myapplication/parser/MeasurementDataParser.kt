@@ -1,0 +1,2875 @@
+package com.example.myapplication.parser
+
+import com.example.myapplication.model.InstrumentType
+import com.example.myapplication.model.ProtocolMessage
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.time.LocalDateTime
+
+/**
+ * 测量数据解析器接口
+ * 根据不同的仪器类型解析测量数据
+ */
+interface MeasurementDataParser {
+    /**
+     * 解析测量数据
+     * @param message 包含测量数据的协议报文
+     * @return 解析后的测量数据对象
+     */
+    fun parse(message: ProtocolMessage): MeasurementData?
+}
+
+/**
+ * 测量数据基类
+ */
+sealed class MeasurementData {
+    abstract val instrumentType: InstrumentType
+    abstract val timestamp: Long
+    
+    /**
+     * 格式化显示
+     */
+    abstract fun formatDisplay(): String
+}
+
+/**
+ * 未解析的原始数据
+ * 用于暂时不支持的设备类型
+ */
+data class RawMeasurementData(
+    override val instrumentType: InstrumentType,
+    override val timestamp: Long = System.currentTimeMillis(),
+    val rawData: ByteArray
+) : MeasurementData() {
+    
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("仪器类型: ${instrumentType.displayName}")
+            appendLine("数据长度: ${rawData.size} 字节")
+            appendLine("原始数据 (HEX):")
+            appendLine(rawData.joinToString(" ") { "%02X".format(it) })
+        }
+    }
+    
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (javaClass != other?.javaClass) return false
+        
+        other as RawMeasurementData
+        
+        if (instrumentType != other.instrumentType) return false
+        if (timestamp != other.timestamp) return false
+        if (!rawData.contentEquals(other.rawData)) return false
+        
+        return true
+    }
+    
+    override fun hashCode(): Int {
+        var result = instrumentType.hashCode()
+        result = 31 * result + timestamp.hashCode()
+        result = 31 * result + rawData.contentHashCode()
+        return result
+    }
+}
+
+/**
+ * 测量数据解析器工厂
+ * 根据仪器类型返回对应的解析器
+ */
+object MeasurementDataParserFactory {
+
+    /**
+     * 获取解析器
+     * @param instrumentType 仪器类型
+     * @return 对应的解析器，如果不支持则返回默认解析器
+     */
+    fun getParser(instrumentType: InstrumentType): MeasurementDataParser {
+        println("MeasurementDataParserFactory: 获取解析器，仪器类型=$instrumentType")
+        return when (instrumentType) {
+            InstrumentType.DC_RESISTANCE_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 DcResistanceTesterParser")
+                DcResistanceTesterParser()
+            }
+            InstrumentType.VOLTAGE_RATIO_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 VoltageRatioTesterParser")
+                VoltageRatioTesterParser()
+            }
+            InstrumentType.ARRESTER_RESISTIVE_CURRENT_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 ArresterResistiveCurrentTesterParser")
+                ArresterResistiveCurrentTesterParser()
+            }
+            InstrumentType.ON_LOAD_TAP_CHANGER_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 OnLoadTapChangerTesterParser")
+                OnLoadTapChangerTesterParser()
+            }
+            InstrumentType.DIELECTRIC_LOSS_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 DielectricLossTesterParser")
+                DielectricLossTesterParser()
+            }
+            InstrumentType.LOOP_RESISTANCE_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 LoopResistanceTesterParser")
+                LoopResistanceTesterParser()
+            }
+            InstrumentType.HV_SWITCH_MECHANICAL_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 HvSwitchMechanicalTesterParser")
+                HvSwitchMechanicalTesterParser()
+            }
+            // TODO: 后续根据具体设备类型添加专用解析器
+            // ...
+            else -> {
+                println("MeasurementDataParserFactory: 返回 DefaultMeasurementDataParser")
+                DefaultMeasurementDataParser(instrumentType)
+            }
+        }
+    }
+}
+
+/**
+ * 默认测量数据解析器
+ * 返回原始数据
+ */
+class DefaultMeasurementDataParser(
+    private val instrumentType: InstrumentType
+) : MeasurementDataParser {
+    
+    override fun parse(message: ProtocolMessage): MeasurementData {
+        return RawMeasurementData(
+            instrumentType = instrumentType,
+            timestamp = System.currentTimeMillis(),
+            rawData = message.data
+        )
+    }
+}
+
+// ============================================================================
+// 单位定义（根据附录C - 单位码表.txt）
+// ============================================================================
+
+/**
+ * 电流单位枚举
+ * 根据单位码表定义
+ */
+enum class CurrentUnit(val code: Int, val symbol: String, val displayName: String) {
+    DECIBEL(0x01, "dB", "分贝"),
+    DECIBEL_MILLIWATT(0x02, "dBm", "分贝毫瓦"),
+    AMPERE(0x09, "A", "安培"),
+    MILLIAMPERE(0x0A, "mA", "毫安"),
+    MICROAMPERE(0x0B, "μA", "微安"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): CurrentUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
+ * 电阻单位枚举
+ * 根据单位码表定义
+ */
+enum class ResistanceUnit(val code: Int, val symbol: String, val displayName: String) {
+    OHM(0x0C, "Ω", "欧姆"),
+    MILLIOHM(0x0D, "mΩ", "毫欧"),
+    MICROOHM(0x0E, "μΩ", "微欧"),
+    KILOOHM(0x1A, "kΩ", "千欧"),
+    MEGAOHM(0x1B, "MΩ", "兆欧"),
+    GIGAOHM(0x1C, "GΩ", "吉欧"),
+    TERAOHM(0x1D, "TΩ", "太欧"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): ResistanceUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
+ * 电压单位枚举
+ * 根据单位码表定义
+ */
+enum class VoltageUnit(val code: Int, val symbol: String, val displayName: String) {
+    DECIBEL(0x01, "dB", "分贝"),
+    DECIBEL_MILLIWATT(0x02, "dBm", "分贝毫瓦"),
+    DECIBEL_MILLIVOLT(0x03, "dBmV", "分贝毫伏"),
+    DECIBEL_MICROVOLT(0x04, "dBμV", "分贝微伏"),
+    VOLT(0x05, "V", "伏"),
+    MILLIVOLT(0x06, "mV", "毫伏"),
+    MICROVOLT(0x07, "μV", "微伏"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): VoltageUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
+ * 时间单位枚举
+ * 根据单位码表定义
+ */
+enum class TimeUnit(val code: Int, val symbol: String, val displayName: String) {
+    SECOND(0x28, "s", "秒"),
+    MILLISECOND(0x29, "ms", "毫秒"),
+    MICROSECOND(0x2A, "μs", "微秒"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): TimeUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
+ * 电容量单位枚举
+ * 根据单位码表定义
+ */
+enum class CapacitanceUnit(val code: Int, val symbol: String, val displayName: String) {
+    FARAD(0x23, "F", "法拉"),
+    MILLIFARAD(0x24, "mF", "毫法"),
+    MICROFARAD(0x25, "μF", "微法"),
+    NANOFARAD(0x26, "nF", "纳法"),
+    PICOFARAD(0x27, "pF", "皮法"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): CapacitanceUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+// ============================================================================
+// 以下是预留的各类仪器测量数据类定义
+// 后续根据具体需求实现
+// ============================================================================
+
+/**
+ * 直流电阻测试仪测量数据
+ * 根据表D.1定义
+ */
+data class DcResistanceMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.DC_RESISTANCE_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 电流值和单位
+    val current: Float,
+    val currentUnit: CurrentUnit,
+
+    // 分接数据列表（最多31个分接）
+    val tapPositions: List<TapPositionData>,
+
+    // 电阻单位（所有分接共用）
+    val resistanceUnit: ResistanceUnit,
+
+    // 油温（可选）
+    val oilTemperature: Float?
+) : MeasurementData() {
+
+    /**
+     * 单个分接位置的电阻数据
+     */
+    data class TapPositionData(
+        val position: Int,  // 分接位置 1-31
+        val anAbResistance: Float?,  // AN/AB电阻
+        val bnBcResistance: Float?,  // BN/BC电阻
+        val cnCaResistance: Float?   // CN/CA电阻
+    )
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 直流电阻测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("电流: $current ")
+            appendLine("电流单位: ${currentUnit.symbol}")
+            appendLine("电阻单位: ${resistanceUnit.symbol}")
+            oilTemperature?.let { appendLine("油温: $it ℃") }
+            appendLine()
+
+            tapPositions.forEach { tap ->
+                appendLine("分接 ${tap.position}:")
+                tap.anAbResistance?.let {
+                    appendLine("  AN/AB: $it ${resistanceUnit.symbol}")
+                }
+                tap.bnBcResistance?.let {
+                    appendLine("  BN/BC: $it ${resistanceUnit.symbol}")
+                }
+                tap.cnCaResistance?.let {
+                    appendLine("  CN/CA: $it ${resistanceUnit.symbol}")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 电压比测试仪测量数据
+ * 根据表D.1定义
+ */
+data class VoltageRatioMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.VOLTAGE_RATIO_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 分接数据列表（最多31个分接）
+    val tapPositions: List<TapPositionData>,
+
+    // 高压接线方式
+    val highVoltageWiring: WiringMode,
+
+    // 低压接线方式
+    val lowVoltageWiring: WiringMode,
+
+    // 组别（0~11）
+    val groupNumber: Int,
+
+    // 极性
+    val polarity: Polarity
+) : MeasurementData() {
+
+    /**
+     * 单个分接位置的变比数据
+     */
+    data class TapPositionData(
+        val position: Int,  // 分接位置 1-31
+
+        // AB/ab(AX/ax) 相数据
+        val abError: Float?,           // 误差 (%)
+        val abMeasuredRatio: Float?,   // 实测变比
+        val abNominalRatio: Float?,    // 标称变比
+
+        // BC/bc(BY/by) 相数据
+        val bcError: Float?,           // 误差 (%)
+        val bcMeasuredRatio: Float?,   // 实测变比
+        val bcNominalRatio: Float?,    // 标称变比
+
+        // CA/ca(CZ/cz) 相数据
+        val caError: Float?,           // 误差 (%)
+        val caMeasuredRatio: Float?,   // 实测变比
+        val caNominalRatio: Float?     // 标称变比
+    )
+
+    /**
+     * 接线方式枚举
+     */
+    enum class WiringMode(val code: Int, val displayName: String) {
+        D(0x01, "D-"),
+        Y(0x02, "Y-"),
+        YN(0x03, "YN"),
+        Z(0x04, "Z-"),
+        ZN(0x05, "ZN"),
+        I(0x06, "I-"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): WiringMode {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 极性枚举
+     */
+    enum class Polarity(val code: Int, val displayName: String) {
+        SUBTRACTIVE(0x01, "减极性"),
+        ADDITIVE(0x02, "加极性"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): Polarity {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 电压比测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("高压接线方式: ${highVoltageWiring.displayName}")
+            appendLine("低压接线方式: ${lowVoltageWiring.displayName}")
+            appendLine("组别: $groupNumber")
+            appendLine("极性: ${polarity.displayName}")
+            appendLine()
+
+            tapPositions.forEach { tap ->
+                appendLine("分接 ${tap.position}:")
+
+                // AB/ab(AX/ax) 相
+                if (tap.abError != null || tap.abMeasuredRatio != null || tap.abNominalRatio != null) {
+                    appendLine("  AB/ab(AX/ax):")
+                    tap.abError?.let { appendLine("    误差: $it %") }
+                    tap.abMeasuredRatio?.let { appendLine("    实测变比: $it") }
+                    tap.abNominalRatio?.let { appendLine("    标称变比: $it") }
+                }
+
+                // BC/bc(BY/by) 相
+                if (tap.bcError != null || tap.bcMeasuredRatio != null || tap.bcNominalRatio != null) {
+                    appendLine("  BC/bc(BY/by):")
+                    tap.bcError?.let { appendLine("    误差: $it %") }
+                    tap.bcMeasuredRatio?.let { appendLine("    实测变比: $it") }
+                    tap.bcNominalRatio?.let { appendLine("    标称变比: $it") }
+                }
+
+                // CA/ca(CZ/cz) 相
+                if (tap.caError != null || tap.caMeasuredRatio != null || tap.caNominalRatio != null) {
+                    appendLine("  CA/ca(CZ/cz):")
+                    tap.caError?.let { appendLine("    误差: $it %") }
+                    tap.caMeasuredRatio?.let { appendLine("    实测变比: $it") }
+                    tap.caNominalRatio?.let { appendLine("    标称变比: $it") }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 各类仪器的解析器实现
+// ============================================================================
+
+/**
+ * 直流电阻测试仪解析器
+ * 根据表D.1实现
+ */
+class DcResistanceTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            if (data.size < 12) {
+                return null  // 数据长度不足
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+
+            // [7:10] 电流 4字节 float
+            val current = buffer.float
+
+            // [11:11] 电流单位 1字节
+            val currentUnit = CurrentUnit.fromCode(buffer.get().toInt() and 0xFF)
+
+            // 解析分接数据
+            // 注意：数据格式固定为31个分接，即使没有数据也会用0xFF填充
+            val tapPositions = mutableListOf<DcResistanceMeasurementData.TapPositionData>()
+
+            // 固定读取31个分接
+            for (tapIndex in 1..31) {
+                val currentPosition = 12 + (tapIndex - 1) * 12
+
+                // 检查是否有足够的数据
+                if (currentPosition + 12 > data.size) {
+                    break
+                }
+
+                buffer.position(currentPosition)
+                val anAbResistance = buffer.float
+                val bnBcResistance = buffer.float
+                val cnCaResistance = buffer.float
+
+                // 检查是否为有效数据（非全1填充或NaN）
+                val hasValidData = !anAbResistance.isNaN() ||
+                                   !bnBcResistance.isNaN() ||
+                                   !cnCaResistance.isNaN()
+
+                if (hasValidData) {
+                    tapPositions.add(
+                        DcResistanceMeasurementData.TapPositionData(
+                            position = tapIndex,
+                            anAbResistance = if (anAbResistance.isNaN() || anAbResistance == Float.MAX_VALUE) null else anAbResistance,
+                            bnBcResistance = if (bnBcResistance.isNaN() || bnBcResistance == Float.MAX_VALUE) null else bnBcResistance,
+                            cnCaResistance = if (cnCaResistance.isNaN() || cnCaResistance == Float.MAX_VALUE) null else cnCaResistance
+                        )
+                    )
+                }
+            }
+
+            // 如果没有找到任何分接数据，返回null
+            if (tapPositions.isEmpty()) {
+                return null
+            }
+
+            // [24+(n-1)×12] 电阻单位 1字节
+            // 注意：n固定为31，所以位置固定为 12 + 31 * 12 = 384
+            val resistanceUnitPosition = 12 + 31 * 12  // 固定位置384
+            val resistanceUnit = if (resistanceUnitPosition < data.size) {
+                buffer.position(resistanceUnitPosition)
+                ResistanceUnit.fromCode(buffer.get().toInt() and 0xFF)
+            } else {
+                ResistanceUnit.OHM  // 默认欧姆
+            }
+
+            // [25+(n-1)×12:28+(n-1)×12] 油温 4字节 float（可选）
+            val oilTempPosition = resistanceUnitPosition + 1
+            val oilTemperature = if (oilTempPosition + 4 <= data.size) {
+                buffer.position(oilTempPosition)
+                val temp = buffer.float
+                if (temp.isNaN() || temp == Float.MAX_VALUE) null else temp
+            } else {
+                null
+            }
+
+            return DcResistanceMeasurementData(
+                instrumentType = InstrumentType.DC_RESISTANCE_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                current = current,
+                currentUnit = currentUnit,
+                tapPositions = tapPositions,
+                resistanceUnit = resistanceUnit,
+                oilTemperature = oilTemperature
+            )
+
+        } catch (e: Exception) {
+            // 解析失败，返回null
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * 电压比测试仪解析器
+ * 根据表D.1实现
+ */
+class VoltageRatioTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("VoltageRatioTesterParser: 开始解析，数据长度=${data.size}")
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("VoltageRatioTesterParser: 测试时间=$testTime")
+
+            // 解析分接数据
+            // 每个分接占36字节：9个float（每个4字节）
+            val tapPositions = mutableListOf<VoltageRatioMeasurementData.TapPositionData>()
+
+            // 固定读取31个分接
+            for (tapIndex in 1..31) {
+                val currentPosition = 7 + (tapIndex - 1) * 36
+
+                // 检查是否有足够的数据，没有就跳过
+                if (currentPosition + 36 > data.size) {
+                    continue
+                }
+
+                buffer.position(currentPosition)
+
+                // [7+(n-1)×36:10+(n-1)×36] AB/ab(AX/ax)误差 (%)
+                val abError = buffer.float
+                // [11+(n-1)×36:14+(n-1)×36] AB/ab(AX/ax)实测变比
+                val abMeasuredRatio = buffer.float
+                // [15+(n-1)×36:18+(n-1)×36] AB/ab(AX/ax)标称变比
+                val abNominalRatio = buffer.float
+
+                // [19+(n-1)×36:22+(n-1)×36] BC/bc(BY/by)误差 (%)
+                val bcError = buffer.float
+                // [23+(n-1)×36:26+(n-1)×36] BC/bc(BY/by)实测变比
+                val bcMeasuredRatio = buffer.float
+                // [27+(n-1)×36:30+(n-1)×36] BC/bc(BY/by)标称变比
+                val bcNominalRatio = buffer.float
+
+                // [31+(n-1)×36:34+(n-1)×36] CA/ca(CZ/cz)误差 (%)
+                val caError = buffer.float
+                // [35+(n-1)×36:38+(n-1)×36] CA/ca(CZ/cz)实测变比
+                val caMeasuredRatio = buffer.float
+                // [39+(n-1)×36:42+(n-1)×36] CA/ca(CZ/cz)标称变比
+                val caNominalRatio = buffer.float
+
+                // 检查是否为有效数据（非全1填充或NaN）
+                // 0xFFFFFFFF 转换为 float 后是 NaN
+                val hasValidData = (!abError.isNaN() && abError != Float.NEGATIVE_INFINITY) ||
+                                   (!abMeasuredRatio.isNaN() && abMeasuredRatio != Float.NEGATIVE_INFINITY) ||
+                                   (!abNominalRatio.isNaN() && abNominalRatio != Float.NEGATIVE_INFINITY) ||
+                                   (!bcError.isNaN() && bcError != Float.NEGATIVE_INFINITY) ||
+                                   (!bcMeasuredRatio.isNaN() && bcMeasuredRatio != Float.NEGATIVE_INFINITY) ||
+                                   (!bcNominalRatio.isNaN() && bcNominalRatio != Float.NEGATIVE_INFINITY) ||
+                                   (!caError.isNaN() && caError != Float.NEGATIVE_INFINITY) ||
+                                   (!caMeasuredRatio.isNaN() && caMeasuredRatio != Float.NEGATIVE_INFINITY) ||
+                                   (!caNominalRatio.isNaN() && caNominalRatio != Float.NEGATIVE_INFINITY)
+
+                if (hasValidData) {
+                    println("VoltageRatioTesterParser: 分接$tapIndex 有有效数据")
+                    println("  AB: error=$abError, measured=$abMeasuredRatio, nominal=$abNominalRatio")
+                    println("  BC: error=$bcError, measured=$bcMeasuredRatio, nominal=$bcNominalRatio")
+                    println("  CA: error=$caError, measured=$caMeasuredRatio, nominal=$caNominalRatio")
+
+                    tapPositions.add(
+                        VoltageRatioMeasurementData.TapPositionData(
+                            position = tapIndex,
+                            abError = if (abError.isNaN() || abError.isInfinite()) null else abError,
+                            abMeasuredRatio = if (abMeasuredRatio.isNaN() || abMeasuredRatio.isInfinite()) null else abMeasuredRatio,
+                            abNominalRatio = if (abNominalRatio.isNaN() || abNominalRatio.isInfinite()) null else abNominalRatio,
+                            bcError = if (bcError.isNaN() || bcError.isInfinite()) null else bcError,
+                            bcMeasuredRatio = if (bcMeasuredRatio.isNaN() || bcMeasuredRatio.isInfinite()) null else bcMeasuredRatio,
+                            bcNominalRatio = if (bcNominalRatio.isNaN() || bcNominalRatio.isInfinite()) null else bcNominalRatio,
+                            caError = if (caError.isNaN() || caError.isInfinite()) null else caError,
+                            caMeasuredRatio = if (caMeasuredRatio.isNaN() || caMeasuredRatio.isInfinite()) null else caMeasuredRatio,
+                            caNominalRatio = if (caNominalRatio.isNaN() || caNominalRatio.isInfinite()) null else caNominalRatio
+                        )
+                    )
+                }
+            }
+
+            // 如果没有找到任何分接数据，返回null
+            if (tapPositions.isEmpty()) {
+                println("VoltageRatioTesterParser: 没有找到有效的分接数据")
+                return null
+            }
+
+            println("VoltageRatioTesterParser: 找到 ${tapPositions.size} 个有效分接")
+
+            // [43+(n-1)×36] 高压接线方式 1字节
+            // 注意：n固定为31，所以位置固定为 7 + 31 * 36 = 1123
+            val configPosition = 7 + 31 * 36  // 固定位置1123
+
+            println("VoltageRatioTesterParser: 配置信息位置=$configPosition, 数据总长度=${data.size}")
+
+            // 读取配置信息，不检查长度
+            buffer.position(configPosition)
+            val highVoltageWiringCode = buffer.get().toInt() and 0xFF
+            println("VoltageRatioTesterParser: 高压接线方式代码=0x${highVoltageWiringCode.toString(16)}")
+            val highVoltageWiring = VoltageRatioMeasurementData.WiringMode.fromCode(highVoltageWiringCode)
+
+            // [44+(n-1)×36] 低压接线方式 1字节
+            val lowVoltageWiringCode = buffer.get().toInt() and 0xFF
+            println("VoltageRatioTesterParser: 低压接线方式代码=0x${lowVoltageWiringCode.toString(16)}")
+            val lowVoltageWiring = VoltageRatioMeasurementData.WiringMode.fromCode(lowVoltageWiringCode)
+
+            // [45+(n-1)×36] 组别 1字节
+            val groupNumber = buffer.get().toInt() and 0xFF
+            println("VoltageRatioTesterParser: 组别=$groupNumber")
+
+            // [46+(n-1)×36] 极性 1字节
+            val polarityCode = buffer.get().toInt() and 0xFF
+            println("VoltageRatioTesterParser: 极性代码=0x${polarityCode.toString(16)}")
+            val polarity = VoltageRatioMeasurementData.Polarity.fromCode(polarityCode)
+
+            return VoltageRatioMeasurementData(
+                instrumentType = InstrumentType.VOLTAGE_RATIO_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                tapPositions = tapPositions,
+                highVoltageWiring = highVoltageWiring,
+                lowVoltageWiring = lowVoltageWiring,
+                groupNumber = groupNumber,
+                polarity = polarity
+            )
+
+        } catch (e: Exception) {
+            // 解析失败，返回null
+            println("VoltageRatioTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * 避雷器阻性电流测试仪测量数据
+ * 根据表D.3定义
+ */
+data class ArresterResistiveCurrentMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.ARRESTER_RESISTIVE_CURRENT_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // A相数据
+    val phaseA: PhaseData?,
+
+    // B相数据
+    val phaseB: PhaseData?,
+
+    // C相数据
+    val phaseC: PhaseData?,
+
+    // 单位
+    val ixUnit: CurrentUnit,        // 全电流单位
+    val irpUnit: CurrentUnit,       // 阻性电流峰值单位
+    val irUnit: CurrentUnit,        // 阻性电流有效值单位
+    val ir1Unit: CurrentUnit,       // 阻性电流基波分量有效值单位
+    val ir1pUnit: CurrentUnit,      // 阻性电流基波分量峰值单位
+    val ir3Unit: CurrentUnit,       // 阻性电流3次谐波分量有效值单位
+    val ir3pUnit: CurrentUnit,      // 阻性电流3次谐波分量峰值单位
+    val icUnit: CurrentUnit,        // 容性电流单位
+    val voltageUnit: VoltageUnit,   // 参考电压单位
+
+    // 参考电压获取方式
+    val voltageAcquisitionMode: VoltageAcquisitionMode,
+
+    // 测试方式
+    val testMode: TestMode,
+
+    // 作业类型
+    val workType: WorkType
+) : MeasurementData() {
+
+    /**
+     * 单相数据
+     */
+    data class PhaseData(
+        val ix: Float?,             // 全电流有效值
+        val irp: Float?,            // 阻性电流峰值
+        val ir: Float?,             // 阻性电流有效值
+        val phaseAngle: Float?,     // 相位角（度）
+        val compensationAngle: Float?,  // 补偿角度（度）
+        val ixp: Float?,            // 全电流峰值
+        val ir1: Float?,            // 阻性电流基波分量有效值
+        val ir1p: Float?,           // 阻性电流基波分量峰值
+        val ir3: Float?,            // 阻性电流3次谐波分量有效值
+        val ir3p: Float?,           // 阻性电流3次谐波分量峰值
+        val ic: Float?,             // 容性电流有效值
+        val referenceVoltage: Float?,   // 参考电压有效值
+        val activePower: Float?     // 有功功率（dBm）
+    )
+
+    /**
+     * 参考电压获取方式
+     */
+    enum class VoltageAcquisitionMode(val code: Int, val displayName: String) {
+        SECONDARY_VOLTAGE(0x01, "二次电压法"),
+        MAINTENANCE_POWER(0x02, "检修电源法"),
+        INDUCTION_PLATE(0x03, "感应板法"),
+        TAIL_SCREEN_CURRENT(0x04, "末屏电流法"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): VoltageAcquisitionMode {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 测试方式
+     */
+    enum class TestMode(val code: Int, val displayName: String) {
+        NO_COMPENSATION(0x01, "无补偿"),
+        WITH_COMPENSATION(0x02, "补偿"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): TestMode {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 作业类型
+     */
+    enum class WorkType(val code: Int, val displayName: String) {
+        LIVE_DETECTION(0x01, "带电检测"),
+        POWER_OFF_TEST(0x02, "停电试验"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): WorkType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 避雷器阻性电流测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("参考电压获取方式: ${voltageAcquisitionMode.displayName}")
+            appendLine("测试方式: ${testMode.displayName}")
+            appendLine("作业类型: ${workType.displayName}")
+            appendLine()
+
+            // 单位信息
+            appendLine("单位:")
+            appendLine("  Ix单位: ${ixUnit.displayName} (${ixUnit.symbol})")
+            appendLine("  Irp单位: ${irpUnit.displayName} (${irpUnit.symbol})")
+            appendLine("  Ir单位: ${irUnit.displayName} (${irUnit.symbol})")
+            if (ir1Unit != CurrentUnit.UNKNOWN) {
+                appendLine("  Ir1单位: ${ir1Unit.displayName} (${ir1Unit.symbol})")
+            }
+            if (ir1pUnit != CurrentUnit.UNKNOWN) {
+                appendLine("  Ir1p单位: ${ir1pUnit.displayName} (${ir1pUnit.symbol})")
+            }
+            if (ir3Unit != CurrentUnit.UNKNOWN) {
+                appendLine("  Ir3单位: ${ir3Unit.displayName} (${ir3Unit.symbol})")
+            }
+            if (ir3pUnit != CurrentUnit.UNKNOWN) {
+                appendLine("  Ir3p单位: ${ir3pUnit.displayName} (${ir3pUnit.symbol})")
+            }
+            if (icUnit != CurrentUnit.UNKNOWN) {
+                appendLine("  Ic单位: ${icUnit.displayName} (${icUnit.symbol})")
+            }
+            if (voltageUnit != VoltageUnit.UNKNOWN) {
+                appendLine("  参考电压单位: ${voltageUnit.displayName} (${voltageUnit.symbol})")
+            }
+            appendLine()
+
+            // A相数据
+            phaseA?.let { phase ->
+                appendLine("A相:")
+                phase.ix?.let { appendLine("  全电流有效值: $it") }
+                phase.irp?.let { appendLine("  阻性电流峰值: $it") }
+                phase.ir?.let { appendLine("  阻性电流有效值: $it") }
+                phase.phaseAngle?.let { appendLine("  相位角: $it °") }
+                phase.compensationAngle?.let { appendLine("  补偿角度: $it °") }
+                phase.ixp?.let { appendLine("  全电流峰值: $it") }
+                phase.ir1?.let { appendLine("  阻性电流基波分量有效值: $it") }
+                phase.ir1p?.let { appendLine("  阻性电流基波分量峰值: $it") }
+                phase.ir3?.let { appendLine("  阻性电流3次谐波分量有效值: $it") }
+                phase.ir3p?.let { appendLine("  阻性电流3次谐波分量峰值: $it") }
+                phase.ic?.let { appendLine("  容性电流有效值: $it") }
+                phase.referenceVoltage?.let { appendLine("  参考电压有效值: $it") }
+                phase.activePower?.let { appendLine("  有功功率: $it dBm") }
+                appendLine()
+            }
+
+            // B相数据
+            phaseB?.let { phase ->
+                appendLine("B相:")
+                phase.ix?.let { appendLine("  全电流有效值: $it") }
+                phase.irp?.let { appendLine("  阻性电流峰值: $it") }
+                phase.ir?.let { appendLine("  阻性电流有效值: $it") }
+                phase.phaseAngle?.let { appendLine("  相位角: $it °") }
+                phase.compensationAngle?.let { appendLine("  补偿角度: $it °") }
+                phase.ixp?.let { appendLine("  全电流峰值: $it") }
+                phase.ir1?.let { appendLine("  阻性电流基波分量有效值: $it") }
+                phase.ir1p?.let { appendLine("  阻性电流基波分量峰值: $it") }
+                phase.ir3?.let { appendLine("  阻性电流3次谐波分量有效值: $it") }
+                phase.ir3p?.let { appendLine("  阻性电流3次谐波分量峰值: $it") }
+                phase.ic?.let { appendLine("  容性电流有效值: $it") }
+                phase.referenceVoltage?.let { appendLine("  参考电压有效值: $it") }
+                phase.activePower?.let { appendLine("  有功功率: $it dBm") }
+                appendLine()
+            }
+
+            // C相数据
+            phaseC?.let { phase ->
+                appendLine("C相:")
+                phase.ix?.let { appendLine("  全电流有效值: $it") }
+                phase.irp?.let { appendLine("  阻性电流峰值: $it") }
+                phase.ir?.let { appendLine("  阻性电流有效值: $it") }
+                phase.phaseAngle?.let { appendLine("  相位角: $it °") }
+                phase.compensationAngle?.let { appendLine("  补偿角度: $it °") }
+                phase.ixp?.let { appendLine("  全电流峰值: $it") }
+                phase.ir1?.let { appendLine("  阻性电流基波分量有效值: $it") }
+                phase.ir1p?.let { appendLine("  阻性电流基波分量峰值: $it") }
+                phase.ir3?.let { appendLine("  阻性电流3次谐波分量有效值: $it") }
+                phase.ir3p?.let { appendLine("  阻性电流3次谐波分量峰值: $it") }
+                phase.ic?.let { appendLine("  容性电流有效值: $it") }
+                phase.referenceVoltage?.let { appendLine("  参考电压有效值: $it") }
+                phase.activePower?.let { appendLine("  有功功率: $it dBm") }
+            }
+        }
+    }
+}
+
+/**
+ * 避雷器阻性电流测试仪解析器
+ * 根据表D.3实现
+ */
+class ArresterResistiveCurrentTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("ArresterResistiveCurrentTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 基本数据
+            if (data.size < 60) {
+                println("ArresterResistiveCurrentTesterParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("ArresterResistiveCurrentTesterParser: 测试时间=$testTime")
+
+            // [7:10] A相Ix - 全电流有效值
+            val aIx = buffer.float
+            // [11:14] A相Irp - 阻性电流峰值
+            val aIrp = buffer.float
+            // [15:18] A相Ir - 阻性电流有效值
+            val aIr = buffer.float
+            // [19:22] A相相位角
+            val aPhaseAngle = buffer.float
+
+            // [23:26] B相Ix
+            val bIx = buffer.float
+            // [27:30] B相Irp
+            val bIrp = buffer.float
+            // [31:34] B相Ir
+            val bIr = buffer.float
+            // [35:38] B相相位角
+            val bPhaseAngle = buffer.float
+
+            // [39:42] C相Ix
+            val cIx = buffer.float
+            // [43:46] C相Irp
+            val cIrp = buffer.float
+            // [47:50] C相Ir
+            val cIr = buffer.float
+            // [51:54] C相相位角
+            val cPhaseAngle = buffer.float
+
+            // [55:55] Ix单位
+            val ixUnitCode = buffer.get().toInt() and 0xFF
+            val ixUnit = CurrentUnit.fromCode(ixUnitCode)
+            println("ArresterResistiveCurrentTesterParser: Ix单位代码=0x${ixUnitCode.toString(16)}, 单位=$ixUnit")
+
+            // [56:56] Irp单位
+            val irpUnitCode = buffer.get().toInt() and 0xFF
+            val irpUnit = CurrentUnit.fromCode(irpUnitCode)
+            println("ArresterResistiveCurrentTesterParser: Irp单位代码=0x${irpUnitCode.toString(16)}, 单位=$irpUnit")
+
+            // [57:57] Ir单位
+            val irUnitCode = buffer.get().toInt() and 0xFF
+            val irUnit = CurrentUnit.fromCode(irUnitCode)
+            println("ArresterResistiveCurrentTesterParser: Ir单位代码=0x${irUnitCode.toString(16)}, 单位=$irUnit")
+
+            // [58:58] 参考电压获取方式
+            val voltageAcquisitionMode = ArresterResistiveCurrentMeasurementData.VoltageAcquisitionMode.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [59:59] 测试方式
+            val testMode = ArresterResistiveCurrentMeasurementData.TestMode.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [60:63] A相补偿角度
+            val aCompensationAngle = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [64:67] B相补偿角度
+            val bCompensationAngle = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [68:71] C相补偿角度
+            val cCompensationAngle = if (buffer.position() + 4 <= data.size) buffer.float else null
+
+            // [72:72] 作业类型
+            val workType = if (buffer.position() + 1 <= data.size) {
+                ArresterResistiveCurrentMeasurementData.WorkType.fromCode(buffer.get().toInt() and 0xFF)
+            } else {
+                ArresterResistiveCurrentMeasurementData.WorkType.UNKNOWN
+            }
+
+            // [73:76] A相Ixp - 全电流峰值
+            val aIxp = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [77:80] A相Ir1 - 阻性电流基波分量有效值
+            val aIr1 = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [81:84] A相Ir1p - 阻性电流基波分量峰值
+            val aIr1p = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [85:88] A相Ir3 - 阻性电流3次谐波分量有效值
+            val aIr3 = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [89:92] A相Ir3p - 阻性电流3次谐波分量峰值
+            val aIr3p = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [93:96] A相Ic - 容性电流有效值
+            val aIc = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [97:100] A相参考电压
+            val aReferenceVoltage = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [101:104] A相有功功率
+            val aActivePower = if (buffer.position() + 4 <= data.size) buffer.float else null
+
+            // [105:108] B相Ixp
+            val bIxp = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [109:112] B相Ir1
+            val bIr1 = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [113:116] B相Ir1p
+            val bIr1p = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [117:120] B相Ir3
+            val bIr3 = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [121:124] B相Ir3p
+            val bIr3p = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [125:128] B相Ic
+            val bIc = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [129:132] B相参考电压
+            val bReferenceVoltage = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [133:136] B相有功功率
+            val bActivePower = if (buffer.position() + 4 <= data.size) buffer.float else null
+
+            // [137:140] C相Ixp
+            val cIxp = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [141:144] C相Ir1
+            val cIr1 = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [145:148] C相Ir1p
+            val cIr1p = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [149:152] C相Ir3
+            val cIr3 = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [153:156] C相Ir3p
+            val cIr3p = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [157:160] C相Ic
+            val cIc = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [161:164] C相参考电压
+            val cReferenceVoltage = if (buffer.position() + 4 <= data.size) buffer.float else null
+            // [165:168] C相有功功率
+            val cActivePower = if (buffer.position() + 4 <= data.size) buffer.float else null
+
+            // [169:169] Ir1单位
+            val ir1Unit = if (buffer.position() + 1 <= data.size) {
+                CurrentUnit.fromCode(buffer.get().toInt() and 0xFF)
+            } else {
+                CurrentUnit.UNKNOWN
+            }
+            // [170:170] Ir1p单位
+            val ir1pUnit = if (buffer.position() + 1 <= data.size) {
+                CurrentUnit.fromCode(buffer.get().toInt() and 0xFF)
+            } else {
+                CurrentUnit.UNKNOWN
+            }
+            // [171:171] Ir3单位
+            val ir3Unit = if (buffer.position() + 1 <= data.size) {
+                CurrentUnit.fromCode(buffer.get().toInt() and 0xFF)
+            } else {
+                CurrentUnit.UNKNOWN
+            }
+            // [172:172] Ir3p单位
+            val ir3pUnit = if (buffer.position() + 1 <= data.size) {
+                CurrentUnit.fromCode(buffer.get().toInt() and 0xFF)
+            } else {
+                CurrentUnit.UNKNOWN
+            }
+            // [173:173] Ic单位
+            val icUnit = if (buffer.position() + 1 <= data.size) {
+                CurrentUnit.fromCode(buffer.get().toInt() and 0xFF)
+            } else {
+                CurrentUnit.UNKNOWN
+            }
+            // [174:174] 参考电压单位
+            val voltageUnit = if (buffer.position() + 1 <= data.size) {
+                VoltageUnit.fromCode(buffer.get().toInt() and 0xFF)
+            } else {
+                VoltageUnit.UNKNOWN
+            }
+
+            // 构建相数据
+            val phaseA = if (!aIx.isNaN() || !aIrp.isNaN() || !aIr.isNaN()) {
+                ArresterResistiveCurrentMeasurementData.PhaseData(
+                    ix = if (aIx.isNaN() || aIx.isInfinite()) null else aIx,
+                    irp = if (aIrp.isNaN() || aIrp.isInfinite()) null else aIrp,
+                    ir = if (aIr.isNaN() || aIr.isInfinite()) null else aIr,
+                    phaseAngle = if (aPhaseAngle.isNaN() || aPhaseAngle.isInfinite()) null else aPhaseAngle,
+                    compensationAngle = if (aCompensationAngle == null || aCompensationAngle.isNaN() || aCompensationAngle.isInfinite()) null else aCompensationAngle,
+                    ixp = if (aIxp == null || aIxp.isNaN() || aIxp.isInfinite()) null else aIxp,
+                    ir1 = if (aIr1 == null || aIr1.isNaN() || aIr1.isInfinite()) null else aIr1,
+                    ir1p = if (aIr1p == null || aIr1p.isNaN() || aIr1p.isInfinite()) null else aIr1p,
+                    ir3 = if (aIr3 == null || aIr3.isNaN() || aIr3.isInfinite()) null else aIr3,
+                    ir3p = if (aIr3p == null || aIr3p.isNaN() || aIr3p.isInfinite()) null else aIr3p,
+                    ic = if (aIc == null || aIc.isNaN() || aIc.isInfinite()) null else aIc,
+                    referenceVoltage = if (aReferenceVoltage == null || aReferenceVoltage.isNaN() || aReferenceVoltage.isInfinite()) null else aReferenceVoltage,
+                    activePower = if (aActivePower == null || aActivePower.isNaN() || aActivePower.isInfinite()) null else aActivePower
+                )
+            } else null
+
+            val phaseB = if (!bIx.isNaN() || !bIrp.isNaN() || !bIr.isNaN()) {
+                ArresterResistiveCurrentMeasurementData.PhaseData(
+                    ix = if (bIx.isNaN() || bIx.isInfinite()) null else bIx,
+                    irp = if (bIrp.isNaN() || bIrp.isInfinite()) null else bIrp,
+                    ir = if (bIr.isNaN() || bIr.isInfinite()) null else bIr,
+                    phaseAngle = if (bPhaseAngle.isNaN() || bPhaseAngle.isInfinite()) null else bPhaseAngle,
+                    compensationAngle = if (bCompensationAngle == null || bCompensationAngle.isNaN() || bCompensationAngle.isInfinite()) null else bCompensationAngle,
+                    ixp = if (bIxp == null || bIxp.isNaN() || bIxp.isInfinite()) null else bIxp,
+                    ir1 = if (bIr1 == null || bIr1.isNaN() || bIr1.isInfinite()) null else bIr1,
+                    ir1p = if (bIr1p == null || bIr1p.isNaN() || bIr1p.isInfinite()) null else bIr1p,
+                    ir3 = if (bIr3 == null || bIr3.isNaN() || bIr3.isInfinite()) null else bIr3,
+                    ir3p = if (bIr3p == null || bIr3p.isNaN() || bIr3p.isInfinite()) null else bIr3p,
+                    ic = if (bIc == null || bIc.isNaN() || bIc.isInfinite()) null else bIc,
+                    referenceVoltage = if (bReferenceVoltage == null || bReferenceVoltage.isNaN() || bReferenceVoltage.isInfinite()) null else bReferenceVoltage,
+                    activePower = if (bActivePower == null || bActivePower.isNaN() || bActivePower.isInfinite()) null else bActivePower
+                )
+            } else null
+
+            val phaseC = if (!cIx.isNaN() || !cIrp.isNaN() || !cIr.isNaN()) {
+                ArresterResistiveCurrentMeasurementData.PhaseData(
+                    ix = if (cIx.isNaN() || cIx.isInfinite()) null else cIx,
+                    irp = if (cIrp.isNaN() || cIrp.isInfinite()) null else cIrp,
+                    ir = if (cIr.isNaN() || cIr.isInfinite()) null else cIr,
+                    phaseAngle = if (cPhaseAngle.isNaN() || cPhaseAngle.isInfinite()) null else cPhaseAngle,
+                    compensationAngle = if (cCompensationAngle == null || cCompensationAngle.isNaN() || cCompensationAngle.isInfinite()) null else cCompensationAngle,
+                    ixp = if (cIxp == null || cIxp.isNaN() || cIxp.isInfinite()) null else cIxp,
+                    ir1 = if (cIr1 == null || cIr1.isNaN() || cIr1.isInfinite()) null else cIr1,
+                    ir1p = if (cIr1p == null || cIr1p.isNaN() || cIr1p.isInfinite()) null else cIr1p,
+                    ir3 = if (cIr3 == null || cIr3.isNaN() || cIr3.isInfinite()) null else cIr3,
+                    ir3p = if (cIr3p == null || cIr3p.isNaN() || cIr3p.isInfinite()) null else cIr3p,
+                    ic = if (cIc == null || cIc.isNaN() || cIc.isInfinite()) null else cIc,
+                    referenceVoltage = if (cReferenceVoltage == null || cReferenceVoltage.isNaN() || cReferenceVoltage.isInfinite()) null else cReferenceVoltage,
+                    activePower = if (cActivePower == null || cActivePower.isNaN() || cActivePower.isInfinite()) null else cActivePower
+                )
+            } else null
+
+            // 至少需要一相数据
+            if (phaseA == null && phaseB == null && phaseC == null) {
+                println("ArresterResistiveCurrentTesterParser: 没有找到有效的相数据")
+                return null
+            }
+
+            println("ArresterResistiveCurrentTesterParser: 解析成功")
+            return ArresterResistiveCurrentMeasurementData(
+                instrumentType = InstrumentType.ARRESTER_RESISTIVE_CURRENT_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                phaseA = phaseA,
+                phaseB = phaseB,
+                phaseC = phaseC,
+                ixUnit = ixUnit,
+                irpUnit = irpUnit,
+                irUnit = irUnit,
+                ir1Unit = ir1Unit,
+                ir1pUnit = ir1pUnit,
+                ir3Unit = ir3Unit,
+                ir3pUnit = ir3pUnit,
+                icUnit = icUnit,
+                voltageUnit = voltageUnit,
+                voltageAcquisitionMode = voltageAcquisitionMode,
+                testMode = testMode,
+                workType = workType
+            )
+
+        } catch (e: Exception) {
+            println("ArresterResistiveCurrentTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * 有载分接开关测试仪测量数据
+ * 根据表D.4定义
+ */
+data class OnLoadTapChangerMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.ON_LOAD_TAP_CHANGER_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 测试类型
+    val testType: TestType,
+
+    // 过渡时间（三相）
+    val phaseATransitionTime1: Float?,  // A相过渡时间t1
+    val phaseBTransitionTime1: Float?,  // B相过渡时间t1
+    val phaseCTransitionTime1: Float?,  // C相过渡时间t1
+    val phaseATransitionTime2: Float?,  // A相过渡时间t2（双过渡电阻时必备）
+    val phaseBTransitionTime2: Float?,  // B相过渡时间t2
+    val phaseCTransitionTime2: Float?,  // C相过渡时间t2
+    val phaseATransitionTime3: Float?,  // A相过渡时间t3（双/四过渡电阻时必备）
+    val phaseBTransitionTime3: Float?,  // B相过渡时间t3
+    val phaseCTransitionTime3: Float?,  // C相过渡时间t3
+
+    // 时间单位
+    val timeUnit: TimeUnit,
+
+    // 过渡电阻（三相）
+    val phaseATransitionResistance1: Float,  // A相过渡电阻1
+    val phaseATransitionResistance2: Float?,  // A相过渡电阻2（双过渡电阻时必备）
+    val phaseABridgeResistance: Float?,      // A相桥接电阻
+    val phaseBTransitionResistance1: Float,  // B相过渡电阻1
+    val phaseBTransitionResistance2: Float?,  // B相过渡电阻2
+    val phaseBBridgeResistance: Float?,      // B相桥接电阻
+    val phaseCTransitionResistance1: Float,  // C相过渡电阻1
+    val phaseCTransitionResistance2: Float?,  // C相过渡电阻2
+    val phaseCBridgeResistance: Float?,      // C相桥接电阻
+
+    // 电阻单位
+    val transitionResistanceUnit: ResistanceUnit,  // 过渡电阻单位
+    val bridgeResistanceUnit: ResistanceUnit,      // 桥接电阻单位
+
+    // 过渡波形数据
+    val waveformPointCount: Int,  // 过渡波形点数N
+    val currentValue: Float,      // 电流值
+    val currentUnit: CurrentUnit, // 电流单位
+
+    // 三相切换不同步时间
+    val threePhaseAsyncTime: Float?,      // 三相切换不同步时间
+    val threePhaseAsyncTimeUnit: TimeUnit?,  // 三相切换不同步时间单位
+
+    // 时间步长
+    val timeStep: Float?,          // 时间步长△t
+    val timeStepUnit: TimeUnit?,   // 时间步长单位
+
+    // 过渡波形数据序列
+    val phaseAWaveformData: List<Float>?,  // A相过渡波形数据序列
+    val phaseBWaveformData: List<Float>?,  // B相过渡波形数据序列
+    val phaseCWaveformData: List<Float>?,  // C相过渡波形数据序列
+    val waveformDataUnit: VoltageUnit?,    // 过渡波形数据单位（直流测试为电压，交流测试为电流）
+
+    // 切换时间T
+    val phaseASwitchingTime: Float,  // A相切换时间T
+    val phaseBSwitchingTime: Float,  // B相切换时间T
+    val phaseCSwitchingTime: Float,  // C相切换时间T
+
+    // 四过渡电阻时的额外电阻
+    val phaseATransitionResistance3: Float?,  // A相过渡电阻3（四过渡电阻时必备）
+    val phaseATransitionResistance4: Float?,  // A相过渡电阻4
+    val phaseBTransitionResistance3: Float?,  // B相过渡电阻3
+    val phaseBTransitionResistance4: Float?,  // B相过渡电阻4
+    val phaseCTransitionResistance3: Float?,  // C相过渡电阻3
+    val phaseCTransitionResistance4: Float?,  // C相过渡电阻4
+
+    // 各相切换时间
+    val phaseASwitchTime1: Float?,  // A相第1次切换时间
+    val phaseASwitchTime2: Float?,  // A相第2次切换时间
+    val phaseASwitchTime3: Float?,  // A相第3次切换时间
+    val phaseBSwitchTime1: Float?,  // B相第1次切换时间
+    val phaseBSwitchTime2: Float?,  // B相第2次切换时间
+    val phaseBSwitchTime3: Float?,  // B相第3次切换时间
+    val phaseCSwitchTime1: Float?,  // C相第1次切换时间
+    val phaseCSwitchTime2: Float?,  // C相第2次切换时间
+    val phaseCSwitchTime3: Float?   // C相第3次切换时间
+) : MeasurementData() {
+
+    /**
+     * 测试类型枚举
+     */
+    enum class TestType(val code: Int, val displayName: String) {
+        DC_TEST(0x01, "直流测试"),
+        AC_TEST(0x02, "交流测试"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): TestType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 有载分接开关测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("测试类型: ${testType.displayName}")
+            appendLine()
+
+            // 过渡时间
+            appendLine("过渡时间:")
+            phaseATransitionTime1?.let { appendLine("  A相过渡时间t1: $it") }
+            phaseBTransitionTime1?.let { appendLine("  B相过渡时间t1: $it") }
+            phaseCTransitionTime1?.let { appendLine("  C相过渡时间t1: $it") }
+            phaseATransitionTime2?.let { appendLine("  A相过渡时间t2: $it") }
+            phaseBTransitionTime2?.let { appendLine("  B相过渡时间t2: $it") }
+            phaseCTransitionTime2?.let { appendLine("  C相过渡时间t2: $it") }
+            phaseATransitionTime3?.let { appendLine("  A相过渡时间t3: $it") }
+            phaseBTransitionTime3?.let { appendLine("  B相过渡时间t3: $it") }
+            phaseCTransitionTime3?.let { appendLine("  C相过渡时间t3: $it") }
+            appendLine("时间单位: ${timeUnit.symbol}")
+            appendLine()
+
+            // 过渡电阻
+            appendLine("过渡电阻:")
+            appendLine("  A相过渡电阻1: $phaseATransitionResistance1")
+            phaseATransitionResistance2?.let { appendLine("  A相过渡电阻2: $it") }
+            phaseATransitionResistance3?.let { appendLine("  A相过渡电阻3: $it") }
+            phaseATransitionResistance4?.let { appendLine("  A相过渡电阻4: $it") }
+            appendLine("  B相过渡电阻1: $phaseBTransitionResistance1")
+            phaseBTransitionResistance2?.let { appendLine("  B相过渡电阻2: $it") }
+            phaseBTransitionResistance3?.let { appendLine("  B相过渡电阻3: $it") }
+            phaseBTransitionResistance4?.let { appendLine("  B相过渡电阻4: $it") }
+            appendLine("  C相过渡电阻1: $phaseCTransitionResistance1")
+            phaseCTransitionResistance2?.let { appendLine("  C相过渡电阻2: $it") }
+            phaseCTransitionResistance3?.let { appendLine("  C相过渡电阻3: $it") }
+            phaseCTransitionResistance4?.let { appendLine("  C相过渡电阻4: $it") }
+            appendLine("过渡电阻单位: ${transitionResistanceUnit.symbol}")
+            appendLine()
+
+            // 桥接电阻
+            if (phaseABridgeResistance != null || phaseBBridgeResistance != null || phaseCBridgeResistance != null) {
+                appendLine("桥接电阻:")
+                phaseABridgeResistance?.let { appendLine("  A相桥接电阻: $it") }
+                phaseBBridgeResistance?.let { appendLine("  B相桥接电阻: $it") }
+                phaseCBridgeResistance?.let { appendLine("  C相桥接电阻: $it") }
+                appendLine("桥接电阻单位: ${bridgeResistanceUnit.symbol}")
+                appendLine()
+            }
+
+            // 电流值
+            appendLine("电流值: $currentValue")
+            appendLine("电流单位: ${currentUnit.symbol}")
+            appendLine()
+
+            // 三相切换不同步时间
+            threePhaseAsyncTime?.let {
+                appendLine("三相切换不同步时间: $it")
+                threePhaseAsyncTimeUnit?.let { unit -> appendLine("三相切换不同步时间单位: ${unit.symbol}") }
+                appendLine()
+            }
+
+            // 切换时间T
+            appendLine("切换时间T:")
+            appendLine("  A相切换时间T: $phaseASwitchingTime")
+            appendLine("  B相切换时间T: $phaseBSwitchingTime")
+            appendLine("  C相切换时间T: $phaseCSwitchingTime")
+            appendLine()
+
+            // 各相切换时间
+            if (phaseASwitchTime1 != null || phaseBSwitchTime1 != null || phaseCSwitchTime1 != null) {
+                appendLine("各相切换时间:")
+                phaseASwitchTime1?.let { appendLine("  A相第1次切换时间: $it") }
+                phaseASwitchTime2?.let { appendLine("  A相第2次切换时间: $it") }
+                phaseASwitchTime3?.let { appendLine("  A相第3次切换时间: $it") }
+                phaseBSwitchTime1?.let { appendLine("  B相第1次切换时间: $it") }
+                phaseBSwitchTime2?.let { appendLine("  B相第2次切换时间: $it") }
+                phaseBSwitchTime3?.let { appendLine("  B相第3次切换时间: $it") }
+                phaseCSwitchTime1?.let { appendLine("  C相第1次切换时间: $it") }
+                phaseCSwitchTime2?.let { appendLine("  C相第2次切换时间: $it") }
+                phaseCSwitchTime3?.let { appendLine("  C相第3次切换时间: $it") }
+                appendLine()
+            }
+
+            // 波形数据
+            if (waveformPointCount > 0) {
+                appendLine("过渡波形数据:")
+                appendLine("  波形点数: $waveformPointCount")
+                timeStep?.let {
+                    appendLine("  时间步长: $it")
+                    timeStepUnit?.let { unit -> appendLine("  时间步长单位: ${unit.symbol}") }
+                }
+                waveformDataUnit?.let { appendLine("  数据单位: ${it.symbol}") }
+
+                // 显示波形数据
+                phaseAWaveformData?.let { data ->
+                    appendLine("  A相波形数据点数: ${data.size}")
+                    if (data.isNotEmpty()) {
+                        appendLine("  A相波形数据: ${data.joinToString(", ")}")
+                    }
+                }
+                phaseBWaveformData?.let { data ->
+                    appendLine("  B相波形数据点数: ${data.size}")
+                    if (data.isNotEmpty()) {
+                        appendLine("  B相波形数据: ${data.joinToString(", ")}")
+                    }
+                }
+                phaseCWaveformData?.let { data ->
+                    appendLine("  C相波形数据点数: ${data.size}")
+                    if (data.isNotEmpty()) {
+                        appendLine("  C相波形数据: ${data.joinToString(", ")}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 有载分接开关测试仪解析器
+ * 根据表D.4实现
+ */
+class OnLoadTapChangerTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("OnLoadTapChangerTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 1字节测试类型 + 基本数据
+            if (data.size < 100) {
+                println("OnLoadTapChangerTesterParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("OnLoadTapChangerTesterParser: 测试时间=$testTime")
+
+            // [7:7] 测试类型 1字节
+            val testTypeCode = buffer.get().toInt() and 0xFF
+            val testType = OnLoadTapChangerMeasurementData.TestType.fromCode(testTypeCode)
+            println("OnLoadTapChangerTesterParser: 测试类型=$testType")
+
+            // [8:11] A相过渡时间t1
+            val phaseATransitionTime1 = buffer.float
+            // [12:15] B相过渡时间t1
+            val phaseBTransitionTime1 = buffer.float
+            // [16:19] C相过渡时间t1
+            val phaseCTransitionTime1 = buffer.float
+
+            // [20:23] A相过渡时间t2
+            val phaseATransitionTime2 = buffer.float
+            // [24:27] B相过渡时间t2
+            val phaseBTransitionTime2 = buffer.float
+            // [28:31] C相过渡时间t2
+            val phaseCTransitionTime2 = buffer.float
+
+            // [32:35] A相过渡时间t3
+            val phaseATransitionTime3 = buffer.float
+            // [36:39] B相过渡时间t3
+            val phaseBTransitionTime3 = buffer.float
+            // [40:43] C相过渡时间t3
+            val phaseCTransitionTime3 = buffer.float
+
+            // [44:44] 时间单位
+            val timeUnitCode = buffer.get().toInt() and 0xFF
+            val timeUnit = TimeUnit.fromCode(timeUnitCode)
+            println("OnLoadTapChangerTesterParser: 时间单位=$timeUnit")
+
+            // [45:48] A相过渡电阻1
+            val phaseATransitionResistance1 = buffer.float
+            // [49:52] A相过渡电阻2
+            val phaseATransitionResistance2 = buffer.float
+            // [53:56] A相桥接电阻
+            val phaseABridgeResistance = buffer.float
+
+            // [57:60] B相过渡电阻1
+            val phaseBTransitionResistance1 = buffer.float
+            // [61:64] B相过渡电阻2
+            val phaseBTransitionResistance2 = buffer.float
+            // [65:68] B相桥接电阻
+            val phaseBBridgeResistance = buffer.float
+
+            // [69:72] C相过渡电阻1
+            val phaseCTransitionResistance1 = buffer.float
+            // [73:76] C相过渡电阻2
+            val phaseCTransitionResistance2 = buffer.float
+            // [77:80] C相桥接电阻
+            val phaseCBridgeResistance = buffer.float
+
+            // [81:81] 过渡电阻单位
+            val transitionResistanceUnitCode = buffer.get().toInt() and 0xFF
+            val transitionResistanceUnit = ResistanceUnit.fromCode(transitionResistanceUnitCode)
+
+            // [82:82] 桥接电阻单位
+            val bridgeResistanceUnitCode = buffer.get().toInt() and 0xFF
+            val bridgeResistanceUnit = ResistanceUnit.fromCode(bridgeResistanceUnitCode)
+
+            // [83:86] 过渡波形点数N
+            val waveformPointCount = buffer.int
+            println("OnLoadTapChangerTesterParser: 波形点数=$waveformPointCount")
+
+            // [87:90] 电流值
+            val currentValue = buffer.float
+
+            // [91:91] 电流单位
+            val currentUnitCode = buffer.get().toInt() and 0xFF
+            val currentUnit = CurrentUnit.fromCode(currentUnitCode)
+
+            // [92:95] 三相切换不同步时间
+            val threePhaseAsyncTime = buffer.float
+
+            // [96:96] 三相切换不同步时间单位
+            val threePhaseAsyncTimeUnitCode = buffer.get().toInt() and 0xFF
+            val threePhaseAsyncTimeUnit = TimeUnit.fromCode(threePhaseAsyncTimeUnitCode)
+
+            // 解析波形数据（如果N>0）
+            var timeStep: Float? = null
+            var timeStepUnit: TimeUnit? = null
+            var phaseAWaveformData: List<Float>? = null
+            var phaseBWaveformData: List<Float>? = null
+            var phaseCWaveformData: List<Float>? = null
+            var waveformDataUnit: VoltageUnit? = null
+
+            if (waveformPointCount > 0) {
+                // [97:100] 时间步长△t
+                timeStep = buffer.float
+
+                // [101:101] 时间步长单位
+                val timeStepUnitCode = buffer.get().toInt() and 0xFF
+                timeStepUnit = TimeUnit.fromCode(timeStepUnitCode)
+
+                // [102:(101+4*N)] A相过渡波形数据序列
+                phaseAWaveformData = mutableListOf()
+                for (i in 0 until waveformPointCount) {
+                    phaseAWaveformData.add(buffer.float)
+                }
+
+                // [102+4*N:(101+8*N)] B相过渡波形数据序列
+                phaseBWaveformData = mutableListOf()
+                for (i in 0 until waveformPointCount) {
+                    phaseBWaveformData.add(buffer.float)
+                }
+
+                // [102+8*N:(101+12*N)] C相过渡波形数据序列
+                phaseCWaveformData = mutableListOf()
+                for (i in 0 until waveformPointCount) {
+                    phaseCWaveformData.add(buffer.float)
+                }
+
+                // [102+12*N:102+12*N] 过渡波形数据单位
+                val waveformDataUnitCode = buffer.get().toInt() and 0xFF
+                waveformDataUnit = VoltageUnit.fromCode(waveformDataUnitCode)
+            }
+
+            // 计算切换时间T的位置
+            val switchingTimePosition = if (waveformPointCount > 0) {
+                103 + 12 * waveformPointCount
+            } else {
+                97
+            }
+
+            // 确保有足够的数据
+            if (switchingTimePosition + 12 > data.size) {
+                println("OnLoadTapChangerTesterParser: 数据长度不足，无法读取切换时间T")
+                return null
+            }
+
+            buffer.position(switchingTimePosition)
+
+            // A相切换时间T
+            val phaseASwitchingTime = buffer.float
+            // B相切换时间T
+            val phaseBSwitchingTime = buffer.float
+            // C相切换时间T
+            val phaseCSwitchingTime = buffer.float
+
+            println("OnLoadTapChangerTesterParser: 切换时间T - A=$phaseASwitchingTime, B=$phaseBSwitchingTime, C=$phaseCSwitchingTime")
+
+            // 读取四过渡电阻（如果有）
+            // [115+12*N:118+12*N] A相过渡电阻3
+            val resistancePosition = 115 + 12 * waveformPointCount
+            var phaseATransitionResistance3: Float? = null
+            var phaseATransitionResistance4: Float? = null
+            var phaseBTransitionResistance3: Float? = null
+            var phaseBTransitionResistance4: Float? = null
+            var phaseCTransitionResistance3: Float? = null
+            var phaseCTransitionResistance4: Float? = null
+
+            if (resistancePosition + 24 <= data.size) {
+                buffer.position(resistancePosition)
+                phaseATransitionResistance3 = buffer.float
+                phaseATransitionResistance4 = buffer.float
+                phaseBTransitionResistance3 = buffer.float
+                phaseBTransitionResistance4 = buffer.float
+                phaseCTransitionResistance3 = buffer.float
+                phaseCTransitionResistance4 = buffer.float
+            }
+
+            // 读取各相切换时间（如果有）
+            // [139+12*N:142+12*N] A相第1次切换时间
+            // 位置从139+12*N开始，一路顺下来
+            var phaseASwitchTime1: Float? = null
+            var phaseASwitchTime2: Float? = null
+            var phaseASwitchTime3: Float? = null
+            var phaseBSwitchTime1: Float? = null
+            var phaseBSwitchTime2: Float? = null
+            var phaseBSwitchTime3: Float? = null
+            var phaseCSwitchTime1: Float? = null
+            var phaseCSwitchTime2: Float? = null
+            var phaseCSwitchTime3: Float? = null
+
+            val switchTimePosition = 139 + 12 * waveformPointCount
+            println("OnLoadTapChangerTesterParser: 尝试读取各相切换时间，位置=$switchTimePosition, 数据总长度=${data.size}")
+
+            if (switchTimePosition + 36 <= data.size) {
+                buffer.position(switchTimePosition)
+                phaseASwitchTime1 = buffer.float
+                phaseASwitchTime2 = buffer.float
+                phaseASwitchTime3 = buffer.float
+                phaseBSwitchTime1 = buffer.float
+                phaseBSwitchTime2 = buffer.float
+                phaseBSwitchTime3 = buffer.float
+                phaseCSwitchTime1 = buffer.float
+                phaseCSwitchTime2 = buffer.float
+                phaseCSwitchTime3 = buffer.float
+
+                println("OnLoadTapChangerTesterParser: 各相切换时间 - A1=$phaseASwitchTime1, A2=$phaseASwitchTime2, A3=$phaseASwitchTime3")
+                println("OnLoadTapChangerTesterParser: 各相切换时间 - B1=$phaseBSwitchTime1, B2=$phaseBSwitchTime2, B3=$phaseBSwitchTime3")
+                println("OnLoadTapChangerTesterParser: 各相切换时间 - C1=$phaseCSwitchTime1, C2=$phaseCSwitchTime2, C3=$phaseCSwitchTime3")
+            } else {
+                println("OnLoadTapChangerTesterParser: 数据长度不足，无法读取各相切换时间")
+            }
+
+            println("OnLoadTapChangerTesterParser: 解析成功")
+            return OnLoadTapChangerMeasurementData(
+                instrumentType = InstrumentType.ON_LOAD_TAP_CHANGER_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                testType = testType,
+                phaseATransitionTime1 = if (phaseATransitionTime1.isValidFloat()) phaseATransitionTime1 else null,
+                phaseBTransitionTime1 = if (phaseBTransitionTime1.isValidFloat()) phaseBTransitionTime1 else null,
+                phaseCTransitionTime1 = if (phaseCTransitionTime1.isValidFloat()) phaseCTransitionTime1 else null,
+                phaseATransitionTime2 = if (phaseATransitionTime2.isValidFloat()) phaseATransitionTime2 else null,
+                phaseBTransitionTime2 = if (phaseBTransitionTime2.isValidFloat()) phaseBTransitionTime2 else null,
+                phaseCTransitionTime2 = if (phaseCTransitionTime2.isValidFloat()) phaseCTransitionTime2 else null,
+                phaseATransitionTime3 = if (phaseATransitionTime3.isValidFloat()) phaseATransitionTime3 else null,
+                phaseBTransitionTime3 = if (phaseBTransitionTime3.isValidFloat()) phaseBTransitionTime3 else null,
+                phaseCTransitionTime3 = if (phaseCTransitionTime3.isValidFloat()) phaseCTransitionTime3 else null,
+                timeUnit = timeUnit,
+                phaseATransitionResistance1 = phaseATransitionResistance1,
+                phaseATransitionResistance2 = if (phaseATransitionResistance2.isValidFloat()) phaseATransitionResistance2 else null,
+                phaseABridgeResistance = if (phaseABridgeResistance.isValidFloat()) phaseABridgeResistance else null,
+                phaseBTransitionResistance1 = phaseBTransitionResistance1,
+                phaseBTransitionResistance2 = if (phaseBTransitionResistance2.isValidFloat()) phaseBTransitionResistance2 else null,
+                phaseBBridgeResistance = if (phaseBBridgeResistance.isValidFloat()) phaseBBridgeResistance else null,
+                phaseCTransitionResistance1 = phaseCTransitionResistance1,
+                phaseCTransitionResistance2 = if (phaseCTransitionResistance2.isValidFloat()) phaseCTransitionResistance2 else null,
+                phaseCBridgeResistance = if (phaseCBridgeResistance.isValidFloat()) phaseCBridgeResistance else null,
+                transitionResistanceUnit = transitionResistanceUnit,
+                bridgeResistanceUnit = bridgeResistanceUnit,
+                waveformPointCount = waveformPointCount,
+                currentValue = currentValue,
+                currentUnit = currentUnit,
+                threePhaseAsyncTime = if (threePhaseAsyncTime.isValidFloat()) threePhaseAsyncTime else null,
+                threePhaseAsyncTimeUnit = if (threePhaseAsyncTime.isValidFloat()) threePhaseAsyncTimeUnit else null,
+                timeStep = timeStep,
+                timeStepUnit = timeStepUnit,
+                phaseAWaveformData = phaseAWaveformData,
+                phaseBWaveformData = phaseBWaveformData,
+                phaseCWaveformData = phaseCWaveformData,
+                waveformDataUnit = waveformDataUnit,
+                phaseASwitchingTime = phaseASwitchingTime,
+                phaseBSwitchingTime = phaseBSwitchingTime,
+                phaseCSwitchingTime = phaseCSwitchingTime,
+                phaseATransitionResistance3 = if (phaseATransitionResistance3?.isValidFloat() == true) phaseATransitionResistance3 else null,
+                phaseATransitionResistance4 = if (phaseATransitionResistance4?.isValidFloat() == true) phaseATransitionResistance4 else null,
+                phaseBTransitionResistance3 = if (phaseBTransitionResistance3?.isValidFloat() == true) phaseBTransitionResistance3 else null,
+                phaseBTransitionResistance4 = if (phaseBTransitionResistance4?.isValidFloat() == true) phaseBTransitionResistance4 else null,
+                phaseCTransitionResistance3 = if (phaseCTransitionResistance3?.isValidFloat() == true) phaseCTransitionResistance3 else null,
+                phaseCTransitionResistance4 = if (phaseCTransitionResistance4?.isValidFloat() == true) phaseCTransitionResistance4 else null,
+                phaseASwitchTime1 = if (phaseASwitchTime1?.isValidFloat() == true) phaseASwitchTime1 else null,
+                phaseASwitchTime2 = if (phaseASwitchTime2?.isValidFloat() == true) phaseASwitchTime2 else null,
+                phaseASwitchTime3 = if (phaseASwitchTime3?.isValidFloat() == true) phaseASwitchTime3 else null,
+                phaseBSwitchTime1 = if (phaseBSwitchTime1?.isValidFloat() == true) phaseBSwitchTime1 else null,
+                phaseBSwitchTime2 = if (phaseBSwitchTime2?.isValidFloat() == true) phaseBSwitchTime2 else null,
+                phaseBSwitchTime3 = if (phaseBSwitchTime3?.isValidFloat() == true) phaseBSwitchTime3 else null,
+                phaseCSwitchTime1 = if (phaseCSwitchTime1?.isValidFloat() == true) phaseCSwitchTime1 else null,
+                phaseCSwitchTime2 = if (phaseCSwitchTime2?.isValidFloat() == true) phaseCSwitchTime2 else null,
+                phaseCSwitchTime3 = if (phaseCSwitchTime3?.isValidFloat() == true) phaseCSwitchTime3 else null
+            )
+
+        } catch (e: Exception) {
+            println("OnLoadTapChangerTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 检查Float是否为有效值
+     * 0xFFFFFFFF转换为Float后是NaN
+     */
+    private fun Float.isValidFloat(): Boolean {
+        return !this.isNaN() && !this.isInfinite()
+    }
+}
+
+/**
+ * 介质损耗测试仪测量数据
+ * 根据表D.1定义
+ */
+data class DielectricLossMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.DIELECTRIC_LOSS_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 试验测量方法
+    val testMethod: TestMethod,
+
+    // 介质损耗% (自激法时为C1介质损耗，非自激法时为介质损耗)
+    val dielectricLoss: Float,
+
+    // 电容量 (自激法时为C1电容量，非自激法时为电容量)
+    val capacitance: Float,
+
+    // C2介质损耗% (仅自激法有效)
+    val c2DielectricLoss: Float?,
+
+    // C2电容量 (仅自激法有效)
+    val c2Capacitance: Float?,
+
+    // 电容量单位
+    val capacitanceUnit: CapacitanceUnit,
+
+    // 试验电压
+    val testVoltage: Float,
+
+    // 电压单位
+    val voltageUnit: VoltageUnit,
+
+    // 试验电流
+    val testCurrent: Float,
+
+    // 电流单位
+    val currentUnit: CurrentUnit,
+
+    // 测试绕组 (仅自激法有效)
+    val testWinding: TestWinding?
+) : MeasurementData() {
+
+    /**
+     * 试验测量方法枚举
+     */
+    enum class TestMethod(val code: Int, val displayName: String) {
+        POSITIVE_CONNECTION(0x01, "正接"),
+        REVERSE_CONNECTION(0x02, "反接"),
+        SELF_EXCITATION(0x03, "自激法"),
+        LOW_VOLTAGE_REVERSE_SHIELD(0x04, "低压反接屏蔽法"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): TestMethod {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 测试绕组枚举 (仅自激法有效)
+     */
+    enum class TestWinding(val code: Int, val displayName: String) {
+        HIGH_VOLTAGE(0x01, "高压绕组"),
+        MEDIUM_VOLTAGE(0x02, "中压绕组"),
+        LOW_VOLTAGE(0x03, "低压绕组"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): TestWinding {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 介质损耗测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("试验测量方法: ${testMethod.displayName}")
+            testWinding?.let { appendLine("测试绕组: ${it.displayName}") }
+            appendLine()
+
+            // 介质损耗和电容量
+            if (testMethod == TestMethod.SELF_EXCITATION) {
+                appendLine("C1介质损耗: $dielectricLoss %")
+                appendLine("C1电容量: $capacitance")
+                c2DielectricLoss?.let { appendLine("C2介质损耗: $it %") }
+                c2Capacitance?.let { appendLine("C2电容量: $it") }
+            } else {
+                appendLine("介质损耗: $dielectricLoss %")
+                appendLine("电容量: $capacitance")
+            }
+            appendLine()
+
+            appendLine("试验电压: $testVoltage")
+            appendLine("试验电流: $testCurrent")
+            appendLine()
+
+            // 单位信息单独显示一排
+            appendLine("单位:")
+            appendLine("  电容量单位: ${capacitanceUnit.displayName} (${capacitanceUnit.symbol})")
+            appendLine("  电压单位: ${voltageUnit.displayName} (${voltageUnit.symbol})")
+            appendLine("  电流单位: ${currentUnit.displayName} (${currentUnit.symbol})")
+        }
+    }
+}
+
+/**
+ * 介质损耗测试仪解析器
+ * 根据表D.1实现
+ */
+class DielectricLossTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("DielectricLossTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 基本数据
+            if (data.size < 35) {
+                println("DielectricLossTesterParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("DielectricLossTesterParser: 测试时间=$testTime")
+
+            // [7:7] 试验测量方法 1字节
+            val testMethodCode = buffer.get().toInt() and 0xFF
+            val testMethod = DielectricLossMeasurementData.TestMethod.fromCode(testMethodCode)
+            println("DielectricLossTesterParser: 试验测量方法代码=0x${testMethodCode.toString(16)}, 方法=$testMethod")
+
+            // [8:11] 介质损耗% 4字节 float
+            val dielectricLoss = buffer.float
+            println("DielectricLossTesterParser: 介质损耗=$dielectricLoss %")
+
+            // [12:15] 电容量 4字节 float
+            val capacitance = buffer.float
+            println("DielectricLossTesterParser: 电容量=$capacitance")
+
+            // [16:19] C2介质损耗% 4字节 float (非自激法时为0xFFFFFFFF)
+            val c2DielectricLoss = buffer.float
+            val c2DielectricLossValue = if (c2DielectricLoss.isNaN() || c2DielectricLoss.isInfinite()) null else c2DielectricLoss
+            println("DielectricLossTesterParser: C2介质损耗=$c2DielectricLossValue")
+
+            // [20:23] C2电容量 4字节 float (非自激法时为0xFFFFFFFF)
+            val c2Capacitance = buffer.float
+            val c2CapacitanceValue = if (c2Capacitance.isNaN() || c2Capacitance.isInfinite()) null else c2Capacitance
+            println("DielectricLossTesterParser: C2电容量=$c2CapacitanceValue")
+
+            // [24:24] 电容量单位 1字节
+            val capacitanceUnitCode = buffer.get().toInt() and 0xFF
+            val capacitanceUnit = CapacitanceUnit.fromCode(capacitanceUnitCode)
+            println("DielectricLossTesterParser: 电容量单位代码=0x${capacitanceUnitCode.toString(16)}, 单位=$capacitanceUnit")
+
+            // [25:28] 试验电压 4字节 float
+            val testVoltage = buffer.float
+            println("DielectricLossTesterParser: 试验电压=$testVoltage")
+
+            // [29:29] 电压单位 1字节
+            val voltageUnitCode = buffer.get().toInt() and 0xFF
+            val voltageUnit = VoltageUnit.fromCode(voltageUnitCode)
+            println("DielectricLossTesterParser: 电压单位代码=0x${voltageUnitCode.toString(16)}, 单位=$voltageUnit")
+
+            // [30:33] 试验电流 4字节 float
+            val testCurrent = buffer.float
+            println("DielectricLossTesterParser: 试验电流=$testCurrent")
+
+            // [34:34] 电流单位 1字节
+            val currentUnitCode = buffer.get().toInt() and 0xFF
+            val currentUnit = CurrentUnit.fromCode(currentUnitCode)
+            println("DielectricLossTesterParser: 电流单位代码=0x${currentUnitCode.toString(16)}, 单位=$currentUnit")
+
+            // [35:35] 测试绕组 1字节 (仅自激法有效)
+            val testWinding = if (buffer.position() < data.size) {
+                val windingCode = buffer.get().toInt() and 0xFF
+                if (testMethod == DielectricLossMeasurementData.TestMethod.SELF_EXCITATION) {
+                    DielectricLossMeasurementData.TestWinding.fromCode(windingCode)
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+            println("DielectricLossTesterParser: 测试绕组=$testWinding")
+
+            println("DielectricLossTesterParser: 解析成功")
+            return DielectricLossMeasurementData(
+                instrumentType = InstrumentType.DIELECTRIC_LOSS_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                testMethod = testMethod,
+                dielectricLoss = dielectricLoss,
+                capacitance = capacitance,
+                c2DielectricLoss = c2DielectricLossValue,
+                c2Capacitance = c2CapacitanceValue,
+                capacitanceUnit = capacitanceUnit,
+                testVoltage = testVoltage,
+                voltageUnit = voltageUnit,
+                testCurrent = testCurrent,
+                currentUnit = currentUnit,
+                testWinding = testWinding
+            )
+
+        } catch (e: Exception) {
+            println("DielectricLossTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * 回路电阻测试仪测量数据
+ * 根据表D.6定义
+ */
+data class LoopResistanceMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.LOOP_RESISTANCE_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 电流值和单位
+    val current: Float,
+    val currentUnit: CurrentUnit,
+
+    // 电阻值和单位
+    val resistance: Float,
+    val resistanceUnit: ResistanceUnit
+) : MeasurementData() {
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 回路电阻测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("电流: $current ${currentUnit.symbol}")
+            appendLine("电阻: $resistance ${resistanceUnit.symbol}")
+        }
+    }
+}
+
+/**
+ * 回路电阻测试仪解析器
+ * 根据表D.6实现
+ */
+class LoopResistanceTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("LoopResistanceTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 4字节电流 + 1字节电流单位 + 4字节电阻 + 1字节电阻单位 = 17字节
+            if (data.size < 17) {
+                println("LoopResistanceTesterParser: 数据长度不足，需要至少17字节")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("LoopResistanceTesterParser: 测试时间=$testTime")
+
+            // [7:10] 电流 4字节 float
+            val current = buffer.float
+            println("LoopResistanceTesterParser: 电流=$current")
+
+            // [11:11] 电流单位 1字节
+            val currentUnitCode = buffer.get().toInt() and 0xFF
+            val currentUnit = CurrentUnit.fromCode(currentUnitCode)
+            println("LoopResistanceTesterParser: 电流单位代码=0x${currentUnitCode.toString(16)}, 单位=$currentUnit")
+
+            // [12:15] 电阻 4字节 float
+            val resistance = buffer.float
+            println("LoopResistanceTesterParser: 电阻=$resistance")
+
+            // [16:16] 电阻单位 1字节
+            val resistanceUnitCode = buffer.get().toInt() and 0xFF
+            val resistanceUnit = ResistanceUnit.fromCode(resistanceUnitCode)
+            println("LoopResistanceTesterParser: 电阻单位代码=0x${resistanceUnitCode.toString(16)}, 单位=$resistanceUnit")
+
+            // 验证数据有效性
+            if (current.isNaN() || current.isInfinite() || resistance.isNaN() || resistance.isInfinite()) {
+                println("LoopResistanceTesterParser: 数据无效（NaN或Infinite）")
+                return null
+            }
+
+            println("LoopResistanceTesterParser: 解析成功")
+            return LoopResistanceMeasurementData(
+                instrumentType = InstrumentType.LOOP_RESISTANCE_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                current = current,
+                currentUnit = currentUnit,
+                resistance = resistance,
+                resistanceUnit = resistanceUnit
+            )
+
+        } catch (e: Exception) {
+            println("LoopResistanceTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * 高压开关机械特性测试仪测量数据
+ * 根据表D.7定义
+ */
+data class HvSwitchMechanicalMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.HV_SWITCH_MECHANICAL_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 断路器断口类型
+    val breakerContactType: BreakerContactType,
+
+    // 开关行程
+    val switchStroke: Float,  // 单位：mm
+
+    // 测试类型
+    val testType: TestType,
+
+    // 各断口数据
+    val a1Contact: ContactData?,
+    val b1Contact: ContactData?,
+    val c1Contact: ContactData?,
+    val a2Contact: ContactData?,
+    val b2Contact: ContactData?,
+    val c2Contact: ContactData?,
+
+    // 线圈电流（三相）
+    val phaseACoilCurrent: Float?,  // 单位：A
+    val phaseBCoilCurrent: Float?,
+    val phaseCCoilCurrent: Float?,
+
+    // 同相同期（三相）
+    val phaseASynchronization: Float?,  // 单位：ms
+    val phaseBSynchronization: Float?,
+    val phaseCSynchronization: Float?,
+
+    // 相间同期
+    val interPhaseSynchronization: Float?,  // 单位：ms
+
+    // 线圈电流波形数据
+    val waveformPointCount: Int,  // 采样点数N
+    val timeStep: Float?,  // 时间步长△t
+    val timeStepUnit: TimeUnit?,  // 时间步长单位
+    val phaseACoilCurrentWaveform: List<Int>?,  // A相线圈电流波形，单位：mA
+    val phaseBCoilCurrentWaveform: List<Int>?,  // B相线圈电流波形
+    val phaseCCoilCurrentWaveform: List<Int>?,  // C相线圈电流波形
+
+    // 储能电流（三相）
+    val phaseAStorageCurrent: Float?,  // 单位：A
+    val phaseBStorageCurrent: Float?,
+    val phaseCStorageCurrent: Float?,
+
+    // 储能时间（三相）
+    val phaseAStorageTime: Float?,  // 单位：s
+    val phaseBStorageTime: Float?,
+    val phaseCStorageTime: Float?,
+
+    // 合闸动作电压（三相）
+    val phaseAClosingVoltage: Float?,  // 单位：V
+    val phaseBClosingVoltage: Float?,
+    val phaseCClosingVoltage: Float?,
+
+    // 分闸动作电压（三相）
+    val phaseAOpeningVoltage: Float?,  // 单位：V
+    val phaseBOpeningVoltage: Float?,
+    val phaseCOpeningVoltage: Float?,
+
+    // 分闸反弹幅值（三相）
+    val phaseAOpeningRebound: Float?,  // 单位：mm
+    val phaseBOpeningRebound: Float?,
+    val phaseCOpeningRebound: Float?
+) : MeasurementData() {
+
+    /**
+     * 单个断口的数据
+     */
+    data class ContactData(
+        val coilType: CoilType,  // 线圈类型
+        val actionTime: Float?,  // 动作时间，单位：ms
+        val bounceTime: Float?,  // 弹跳时间，单位：ms
+        val bounceCount: Int?,  // 弹跳次数
+        val metalShortCircuitTime: Float?,  // 金属短路时间，单位：ms（重合闸测试时有效）
+        val noCurrentTime: Float?,  // 无电流时间，单位：ms（重合闸测试时有效）
+        val closingResistance: Int?,  // 合闸电阻值，单位：欧姆（断口类型是合闸电阻时有效）
+        val closingResistanceSwitchTime: Float?,  // 合闸电阻投切时间，单位：ms（断口类型是合闸电阻时有效）
+        val speed: Float?,  // 速度，单位：m/s
+        val overTravel: Float?  // 超程，单位：mm
+    )
+
+    /**
+     * 断路器断口类型
+     */
+    enum class BreakerContactType(val code: Int, val displayName: String) {
+        METAL_CONTACT(0x00, "金属断口"),
+        CLOSING_RESISTOR(0x01, "合闸电阻"),
+        GRAPHITE_CONTACT(0x02, "石墨触头"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): BreakerContactType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 测试类型
+     */
+    enum class TestType(val code: Int, val displayName: String) {
+        OPENING_TEST(0x01, "分闸测试"),
+        CLOSING_TEST(0x02, "合闸测试"),
+        OPENING_CLOSING_TEST(0x03, "分合测试"),
+        CLOSING_OPENING_TEST(0x04, "合分测试"),
+        OPENING_CLOSING_OPENING_TEST(0x05, "分合分测试"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): TestType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 线圈类型
+     */
+    enum class CoilType(val code: Int, val displayName: String) {
+        OPENING_COIL_1(0x01, "分闸线圈1"),
+        OPENING_COIL_2(0x02, "分闸线圈2"),
+        CLOSING_COIL(0x03, "合闸线圈"),
+        NOT_MEASURED(0x55, "未测量"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): CoilType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 高压开关机械特性测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("断路器断口类型: ${breakerContactType.displayName}")
+            appendLine("开关行程: $switchStroke mm")
+            appendLine("测试类型: ${testType.displayName}")
+            appendLine()
+
+            // A1断口
+            a1Contact?.let { contact ->
+                appendLine("A1断口:")
+                appendLine("  线圈类型: ${contact.coilType.displayName}")
+                contact.actionTime?.let { appendLine("  动作时间: $it ms") }
+                contact.bounceTime?.let { appendLine("  弹跳时间: $it ms") }
+                contact.bounceCount?.let { appendLine("  弹跳次数: $it") }
+                contact.metalShortCircuitTime?.let { appendLine("  金属短路时间: $it ms") }
+                contact.noCurrentTime?.let { appendLine("  无电流时间: $it ms") }
+                contact.closingResistance?.let { appendLine("  合闸电阻值: $it Ω") }
+                contact.closingResistanceSwitchTime?.let { appendLine("  合闸电阻投切时间: $it ms") }
+                contact.speed?.let { appendLine("  速度: $it m/s") }
+                contact.overTravel?.let { appendLine("  超程: $it mm") }
+                appendLine()
+            }
+
+            // B1断口
+            b1Contact?.let { contact ->
+                appendLine("B1断口:")
+                appendLine("  线圈类型: ${contact.coilType.displayName}")
+                contact.actionTime?.let { appendLine("  动作时间: $it ms") }
+                contact.bounceTime?.let { appendLine("  弹跳时间: $it ms") }
+                contact.bounceCount?.let { appendLine("  弹跳次数: $it") }
+                contact.metalShortCircuitTime?.let { appendLine("  金属短路时间: $it ms") }
+                contact.noCurrentTime?.let { appendLine("  无电流时间: $it ms") }
+                contact.closingResistance?.let { appendLine("  合闸电阻值: $it Ω") }
+                contact.closingResistanceSwitchTime?.let { appendLine("  合闸电阻投切时间: $it ms") }
+                contact.speed?.let { appendLine("  速度: $it m/s") }
+                contact.overTravel?.let { appendLine("  超程: $it mm") }
+                appendLine()
+            }
+
+            // C1断口
+            c1Contact?.let { contact ->
+                appendLine("C1断口:")
+                appendLine("  线圈类型: ${contact.coilType.displayName}")
+                contact.actionTime?.let { appendLine("  动作时间: $it ms") }
+                contact.bounceTime?.let { appendLine("  弹跳时间: $it ms") }
+                contact.bounceCount?.let { appendLine("  弹跳次数: $it") }
+                contact.metalShortCircuitTime?.let { appendLine("  金属短路时间: $it ms") }
+                contact.noCurrentTime?.let { appendLine("  无电流时间: $it ms") }
+                contact.closingResistance?.let { appendLine("  合闸电阻值: $it Ω") }
+                contact.closingResistanceSwitchTime?.let { appendLine("  合闸电阻投切时间: $it ms") }
+                contact.speed?.let { appendLine("  速度: $it m/s") }
+                contact.overTravel?.let { appendLine("  超程: $it mm") }
+                appendLine()
+            }
+
+            // A2断口
+            a2Contact?.let { contact ->
+                appendLine("A2断口:")
+                appendLine("  线圈类型: ${contact.coilType.displayName}")
+                contact.actionTime?.let { appendLine("  动作时间: $it ms") }
+                contact.bounceTime?.let { appendLine("  弹跳时间: $it ms") }
+                contact.bounceCount?.let { appendLine("  弹跳次数: $it") }
+                contact.metalShortCircuitTime?.let { appendLine("  金属短路时间: $it ms") }
+                contact.noCurrentTime?.let { appendLine("  无电流时间: $it ms") }
+                contact.closingResistance?.let { appendLine("  合闸电阻值: $it Ω") }
+                contact.closingResistanceSwitchTime?.let { appendLine("  合闸电阻投切时间: $it ms") }
+                contact.speed?.let { appendLine("  速度: $it m/s") }
+                contact.overTravel?.let { appendLine("  超程: $it mm") }
+                appendLine()
+            }
+
+            // B2断口
+            b2Contact?.let { contact ->
+                appendLine("B2断口:")
+                appendLine("  线圈类型: ${contact.coilType.displayName}")
+                contact.actionTime?.let { appendLine("  动作时间: $it ms") }
+                contact.bounceTime?.let { appendLine("  弹跳时间: $it ms") }
+                contact.bounceCount?.let { appendLine("  弹跳次数: $it") }
+                contact.metalShortCircuitTime?.let { appendLine("  金属短路时间: $it ms") }
+                contact.noCurrentTime?.let { appendLine("  无电流时间: $it ms") }
+                contact.closingResistance?.let { appendLine("  合闸电阻值: $it Ω") }
+                contact.closingResistanceSwitchTime?.let { appendLine("  合闸电阻投切时间: $it ms") }
+                contact.speed?.let { appendLine("  速度: $it m/s") }
+                contact.overTravel?.let { appendLine("  超程: $it mm") }
+                appendLine()
+            }
+
+            // C2断口
+            c2Contact?.let { contact ->
+                appendLine("C2断口:")
+                appendLine("  线圈类型: ${contact.coilType.displayName}")
+                contact.actionTime?.let { appendLine("  动作时间: $it ms") }
+                contact.bounceTime?.let { appendLine("  弹跳时间: $it ms") }
+                contact.bounceCount?.let { appendLine("  弹跳次数: $it") }
+                contact.metalShortCircuitTime?.let { appendLine("  金属短路时间: $it ms") }
+                contact.noCurrentTime?.let { appendLine("  无电流时间: $it ms") }
+                contact.closingResistance?.let { appendLine("  合闸电阻值: $it Ω") }
+                contact.closingResistanceSwitchTime?.let { appendLine("  合闸电阻投切时间: $it ms") }
+                contact.speed?.let { appendLine("  速度: $it m/s") }
+                contact.overTravel?.let { appendLine("  超程: $it mm") }
+                appendLine()
+            }
+
+            // 线圈电流
+            if (phaseACoilCurrent != null || phaseBCoilCurrent != null || phaseCCoilCurrent != null) {
+                appendLine("线圈电流:")
+                phaseACoilCurrent?.let { appendLine("  A相: $it A") }
+                phaseBCoilCurrent?.let { appendLine("  B相: $it A") }
+                phaseCCoilCurrent?.let { appendLine("  C相: $it A") }
+                appendLine()
+            }
+
+            // 同相同期
+            if (phaseASynchronization != null || phaseBSynchronization != null || phaseCSynchronization != null) {
+                appendLine("同相同期:")
+                phaseASynchronization?.let { appendLine("  A相: $it ms") }
+                phaseBSynchronization?.let { appendLine("  B相: $it ms") }
+                phaseCSynchronization?.let { appendLine("  C相: $it ms") }
+                appendLine()
+            }
+
+            // 相间同期
+            interPhaseSynchronization?.let {
+                appendLine("相间同期: $it ms")
+                appendLine()
+            }
+
+            // 波形数据信息
+            if (waveformPointCount > 0) {
+                appendLine("线圈电流波形:")
+                appendLine("  采样点数: $waveformPointCount")
+                timeStep?.let { appendLine("  时间步长: $it ${timeStepUnit?.symbol ?: ""}") }
+
+                // A相波形数据
+                phaseACoilCurrentWaveform?.let { waveform ->
+                    appendLine("  A相波形数据 (单位: mA):")
+                    appendLine("    ${waveform.joinToString(", ")}")
+                }
+
+                // B相波形数据
+                phaseBCoilCurrentWaveform?.let { waveform ->
+                    appendLine("  B相波形数据 (单位: mA):")
+                    appendLine("    ${waveform.joinToString(", ")}")
+                }
+
+                // C相波形数据
+                phaseCCoilCurrentWaveform?.let { waveform ->
+                    appendLine("  C相波形数据 (单位: mA):")
+                    appendLine("    ${waveform.joinToString(", ")}")
+                }
+                appendLine()
+            }
+
+            // 储能电流
+            if (phaseAStorageCurrent != null || phaseBStorageCurrent != null || phaseCStorageCurrent != null) {
+                appendLine("储能电流:")
+                phaseAStorageCurrent?.let { appendLine("  A相: $it A") }
+                phaseBStorageCurrent?.let { appendLine("  B相: $it A") }
+                phaseCStorageCurrent?.let { appendLine("  C相: $it A") }
+                appendLine()
+            }
+
+            // 储能时间
+            if (phaseAStorageTime != null || phaseBStorageTime != null || phaseCStorageTime != null) {
+                appendLine("储能时间:")
+                phaseAStorageTime?.let { appendLine("  A相: $it s") }
+                phaseBStorageTime?.let { appendLine("  B相: $it s") }
+                phaseCStorageTime?.let { appendLine("  C相: $it s") }
+                appendLine()
+            }
+
+            // 合闸动作电压
+            if (phaseAClosingVoltage != null || phaseBClosingVoltage != null || phaseCClosingVoltage != null) {
+                appendLine("合闸动作电压:")
+                phaseAClosingVoltage?.let { appendLine("  A相: $it V") }
+                phaseBClosingVoltage?.let { appendLine("  B相: $it V") }
+                phaseCClosingVoltage?.let { appendLine("  C相: $it V") }
+                appendLine()
+            }
+
+            // 分闸动作电压
+            if (phaseAOpeningVoltage != null || phaseBOpeningVoltage != null || phaseCOpeningVoltage != null) {
+                appendLine("分闸动作电压:")
+                phaseAOpeningVoltage?.let { appendLine("  A相: $it V") }
+                phaseBOpeningVoltage?.let { appendLine("  B相: $it V") }
+                phaseCOpeningVoltage?.let { appendLine("  C相: $it V") }
+                appendLine()
+            }
+
+            // 分闸反弹幅值
+            if (phaseAOpeningRebound != null || phaseBOpeningRebound != null || phaseCOpeningRebound != null) {
+                appendLine("分闸反弹幅值:")
+                phaseAOpeningRebound?.let { appendLine("  A相: $it mm") }
+                phaseBOpeningRebound?.let { appendLine("  B相: $it mm") }
+                phaseCOpeningRebound?.let { appendLine("  C相: $it mm") }
+            }
+        }
+    }
+}
+
+/**
+ * 高压开关机械特性测试仪解析器
+ * 根据表D.7实现
+ */
+class HvSwitchMechanicalTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("HvSwitchMechanicalTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 1字节断口类型 + 4字节行程 + 1字节测试类型 = 13字节
+            if (data.size < 13) {
+                println("HvSwitchMechanicalTesterParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("HvSwitchMechanicalTesterParser: 测试时间=$testTime")
+
+            // [7:7] 断路器断口类型 1字节
+            val breakerContactTypeCode = buffer.get().toInt() and 0xFF
+            val breakerContactType = HvSwitchMechanicalMeasurementData.BreakerContactType.fromCode(breakerContactTypeCode)
+            println("HvSwitchMechanicalTesterParser: 断路器断口类型代码=0x${breakerContactTypeCode.toString(16)}, 类型=$breakerContactType")
+
+            // [8:11] 开关行程 4字节 float
+            val switchStroke = buffer.float
+            println("HvSwitchMechanicalTesterParser: 开关行程=$switchStroke mm")
+
+            // [12:12] 测试类型 1字节
+            val testTypeCode = buffer.get().toInt() and 0xFF
+            val testType = HvSwitchMechanicalMeasurementData.TestType.fromCode(testTypeCode)
+            println("HvSwitchMechanicalTesterParser: 测试类型代码=0x${testTypeCode.toString(16)}, 类型=$testType")
+
+            // 解析各断口数据
+            // A1断口 [13:44] 32字节
+            val a1Contact = parseContactData(buffer, "A1")
+
+            // B1断口 [45:76] 32字节
+            val b1Contact = parseContactData(buffer, "B1")
+
+            // C1断口 [77:108] 32字节
+            val c1Contact = parseContactData(buffer, "C1")
+
+            // A2断口 [109:140] 32字节
+            val a2Contact = parseContactData(buffer, "A2")
+
+            // B2断口 [141:172] 32字节
+            val b2Contact = parseContactData(buffer, "B2")
+
+            // C2断口 [173:204] 32字节
+            val c2Contact = parseContactData(buffer, "C2")
+
+            // 至少需要一个断口数据
+            if (a1Contact == null && b1Contact == null && c1Contact == null &&
+                a2Contact == null && b2Contact == null && c2Contact == null) {
+                println("HvSwitchMechanicalTesterParser: 没有找到有效的断口数据")
+                return null
+            }
+
+            // [205:208] A相线圈电流 4字节 float
+            val phaseACoilCurrent = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [209:212] B相线圈电流 4字节 float
+            val phaseBCoilCurrent = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [213:216] C相线圈电流 4字节 float
+            val phaseCCoilCurrent = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [217:220] A相同相同期 4字节 float
+            val phaseASynchronization = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [221:224] B相同相同期 4字节 float
+            val phaseBSynchronization = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [225:228] C相同相同期 4字节 float
+            val phaseCSynchronization = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [229:232] 相间同期 4字节 float
+            val interPhaseSynchronization = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [233:236] 线圈电流波形采样点数N 4字节 int32
+            val waveformPointCount = if (buffer.position() + 4 <= data.size) {
+                buffer.int
+            } else 0
+            println("HvSwitchMechanicalTesterParser: 波形采样点数=$waveformPointCount")
+
+            // 解析波形数据（如果N>0）
+            var timeStep: Float? = null
+            var timeStepUnit: TimeUnit? = null
+            var phaseACoilCurrentWaveform: List<Int>? = null
+            var phaseBCoilCurrentWaveform: List<Int>? = null
+            var phaseCCoilCurrentWaveform: List<Int>? = null
+
+            if (waveformPointCount > 0) {
+                // [237:240] 时间步长△t 4字节 float
+                timeStep = if (buffer.position() + 4 <= data.size) {
+                    val value = buffer.float
+                    if (value.isNaN() || value.isInfinite()) null else value
+                } else null
+
+                // [241:241] 时间步长单位 1字节
+                timeStepUnit = if (buffer.position() + 1 <= data.size) {
+                    TimeUnit.fromCode(buffer.get().toInt() and 0xFF)
+                } else null
+
+                // [242:241+2*N] A相线圈电流波形 2*N字节
+                phaseACoilCurrentWaveform = if (buffer.position() + 2 * waveformPointCount <= data.size) {
+                    List(waveformPointCount) { buffer.short.toInt() }
+                } else null
+
+                // [242+2*N:241+4*N] B相线圈电流波形 2*N字节
+                phaseBCoilCurrentWaveform = if (buffer.position() + 2 * waveformPointCount <= data.size) {
+                    List(waveformPointCount) { buffer.short.toInt() }
+                } else null
+
+                // [242+4*N:241+6*N] C相线圈电流波形 2*N字节
+                phaseCCoilCurrentWaveform = if (buffer.position() + 2 * waveformPointCount <= data.size) {
+                    List(waveformPointCount) { buffer.short.toInt() }
+                } else null
+            }
+
+            // 计算后续字段的偏移量
+            val baseOffset = 242 + 6 * waveformPointCount
+
+            // [242+6*N:245+6*N] A相储能电流 4字节 float
+            val phaseAStorageCurrent = if (baseOffset + 4 <= data.size) {
+                buffer.position(baseOffset)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [246+6*N:249+6*N] B相储能电流 4字节 float
+            val phaseBStorageCurrent = if (baseOffset + 8 <= data.size) {
+                buffer.position(baseOffset + 4)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [250+6*N:253+6*N] C相储能电流 4字节 float
+            val phaseCStorageCurrent = if (baseOffset + 12 <= data.size) {
+                buffer.position(baseOffset + 8)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [254+6*N:257+6*N] A相储能时间 4字节 float
+            val phaseAStorageTime = if (baseOffset + 16 <= data.size) {
+                buffer.position(baseOffset + 12)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [258+6*N:261+6*N] B相储能时间 4字节 float
+            val phaseBStorageTime = if (baseOffset + 20 <= data.size) {
+                buffer.position(baseOffset + 16)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [262+6*N:265+6*N] C相储能时间 4字节 float
+            val phaseCStorageTime = if (baseOffset + 24 <= data.size) {
+                buffer.position(baseOffset + 20)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [266+6*N:269+6*N] A相合闸动作电压 4字节 float
+            val phaseAClosingVoltage = if (baseOffset + 28 <= data.size) {
+                buffer.position(baseOffset + 24)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [270+6*N:273+6*N] B相合闸动作电压 4字节 float
+            val phaseBClosingVoltage = if (baseOffset + 32 <= data.size) {
+                buffer.position(baseOffset + 28)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [274+6*N:277+6*N] C相合闸动作电压 4字节 float
+            val phaseCClosingVoltage = if (baseOffset + 36 <= data.size) {
+                buffer.position(baseOffset + 32)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [278+6*N:281+6*N] A相分闸动作电压 4字节 float
+            val phaseAOpeningVoltage = if (baseOffset + 40 <= data.size) {
+                buffer.position(baseOffset + 36)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [282+6*N:285+6*N] B相分闸动作电压 4字节 float
+            val phaseBOpeningVoltage = if (baseOffset + 44 <= data.size) {
+                buffer.position(baseOffset + 40)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [286+6*N:289+6*N] C相分闸动作电压 4字节 float
+            val phaseCOpeningVoltage = if (baseOffset + 48 <= data.size) {
+                buffer.position(baseOffset + 44)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [290+6*N:293+6*N] A相分闸反弹幅值 4字节 float
+            val phaseAOpeningRebound = if (baseOffset + 52 <= data.size) {
+                buffer.position(baseOffset + 48)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [294+6*N:297+6*N] B相分闸反弹幅值 4字节 float
+            val phaseBOpeningRebound = if (baseOffset + 56 <= data.size) {
+                buffer.position(baseOffset + 52)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [298+6*N:301+6*N] C相分闸反弹幅值 4字节 float
+            val phaseCOpeningRebound = if (baseOffset + 60 <= data.size) {
+                buffer.position(baseOffset + 56)
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            println("HvSwitchMechanicalTesterParser: 解析成功")
+            return HvSwitchMechanicalMeasurementData(
+                instrumentType = InstrumentType.HV_SWITCH_MECHANICAL_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                breakerContactType = breakerContactType,
+                switchStroke = switchStroke,
+                testType = testType,
+                a1Contact = a1Contact,
+                b1Contact = b1Contact,
+                c1Contact = c1Contact,
+                a2Contact = a2Contact,
+                b2Contact = b2Contact,
+                c2Contact = c2Contact,
+                phaseACoilCurrent = phaseACoilCurrent,
+                phaseBCoilCurrent = phaseBCoilCurrent,
+                phaseCCoilCurrent = phaseCCoilCurrent,
+                phaseASynchronization = phaseASynchronization,
+                phaseBSynchronization = phaseBSynchronization,
+                phaseCSynchronization = phaseCSynchronization,
+                interPhaseSynchronization = interPhaseSynchronization,
+                waveformPointCount = waveformPointCount,
+                timeStep = timeStep,
+                timeStepUnit = timeStepUnit,
+                phaseACoilCurrentWaveform = phaseACoilCurrentWaveform,
+                phaseBCoilCurrentWaveform = phaseBCoilCurrentWaveform,
+                phaseCCoilCurrentWaveform = phaseCCoilCurrentWaveform,
+                phaseAStorageCurrent = phaseAStorageCurrent,
+                phaseBStorageCurrent = phaseBStorageCurrent,
+                phaseCStorageCurrent = phaseCStorageCurrent,
+                phaseAStorageTime = phaseAStorageTime,
+                phaseBStorageTime = phaseBStorageTime,
+                phaseCStorageTime = phaseCStorageTime,
+                phaseAClosingVoltage = phaseAClosingVoltage,
+                phaseBClosingVoltage = phaseBClosingVoltage,
+                phaseCClosingVoltage = phaseCClosingVoltage,
+                phaseAOpeningVoltage = phaseAOpeningVoltage,
+                phaseBOpeningVoltage = phaseBOpeningVoltage,
+                phaseCOpeningVoltage = phaseCOpeningVoltage,
+                phaseAOpeningRebound = phaseAOpeningRebound,
+                phaseBOpeningRebound = phaseBOpeningRebound,
+                phaseCOpeningRebound = phaseCOpeningRebound
+            )
+
+        } catch (e: Exception) {
+            println("HvSwitchMechanicalTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析单个断口数据
+     * 每个断口占32字节
+     */
+    private fun parseContactData(buffer: ByteBuffer, contactName: String): HvSwitchMechanicalMeasurementData.ContactData? {
+        val startPosition = buffer.position()
+
+        // 检查是否有足够的数据
+        if (startPosition + 32 > buffer.capacity()) {
+            println("HvSwitchMechanicalTesterParser: ${contactName}断口数据不足")
+            return null
+        }
+
+        // [0:0] 线圈类型 1字节
+        val coilTypeCode = buffer.get().toInt() and 0xFF
+        val coilType = HvSwitchMechanicalMeasurementData.CoilType.fromCode(coilTypeCode)
+
+        // 如果是未测量，则跳过该断口
+        if (coilType == HvSwitchMechanicalMeasurementData.CoilType.NOT_MEASURED) {
+            println("HvSwitchMechanicalTesterParser: ${contactName}断口未测量")
+            buffer.position(startPosition + 32)  // 跳过32字节
+            return null
+        }
+
+        // [1:4] 动作时间 4字节 float
+        val actionTime = buffer.float
+        // [5:8] 弹跳时间 4字节 float
+        val bounceTime = buffer.float
+        // [9:9] 弹跳次数 1字节 int8
+        val bounceCount = buffer.get().toInt() and 0xFF
+        // [10:13] 金属短路时间 4字节 float
+        val metalShortCircuitTime = buffer.float
+        // [14:17] 无电流时间 4字节 float
+        val noCurrentTime = buffer.float
+        // [18:19] 合闸电阻值 2字节 int16
+        val closingResistance = buffer.short.toInt() and 0xFFFF
+        // [20:23] 合闸电阻投切时间 4字节 float
+        val closingResistanceSwitchTime = buffer.float
+        // [24:27] 速度 4字节 float
+        val speed = buffer.float
+        // [28:31] 超程 4字节 float
+        val overTravel = buffer.float
+
+        println("HvSwitchMechanicalTesterParser: ${contactName}断口 - 线圈类型=${coilType.displayName}, 动作时间=$actionTime ms")
+
+        return HvSwitchMechanicalMeasurementData.ContactData(
+            coilType = coilType,
+            actionTime = if (actionTime.isNaN() || actionTime.isInfinite()) null else actionTime,
+            bounceTime = if (bounceTime.isNaN() || bounceTime.isInfinite()) null else bounceTime,
+            bounceCount = if (bounceCount == 0xFF) null else bounceCount,
+            metalShortCircuitTime = if (metalShortCircuitTime.isNaN() || metalShortCircuitTime.isInfinite()) null else metalShortCircuitTime,
+            noCurrentTime = if (noCurrentTime.isNaN() || noCurrentTime.isInfinite()) null else noCurrentTime,
+            closingResistance = if (closingResistance == 0xFFFF) null else closingResistance,
+            closingResistanceSwitchTime = if (closingResistanceSwitchTime.isNaN() || closingResistanceSwitchTime.isInfinite()) null else closingResistanceSwitchTime,
+            speed = if (speed.isNaN() || speed.isInfinite()) null else speed,
+            overTravel = if (overTravel.isNaN() || overTravel.isInfinite()) null else overTravel
+        )
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+// TODO: 根据需要添加其他仪器类型的测量数据类
+// 例如：
+// - WindingDeformationMeasurementData (绕组变形测试仪系列)
+// - TransformerCharacteristicMeasurementData (互感器特性测试仪系列)
+// - SF6DetectorMeasurementData (SF6检测仪系列)
+// - InsulationResistanceMeasurementData (绝缘电阻测试仪)
+// 等等...
+
