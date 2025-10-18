@@ -110,6 +110,10 @@ object MeasurementDataParserFactory {
                 println("MeasurementDataParserFactory: 返回 LoopResistanceTesterParser")
                 LoopResistanceTesterParser()
             }
+            InstrumentType.INSULATION_RESISTANCE_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 InsulationResistanceTesterParser")
+                InsulationResistanceTesterParser()
+            }
             InstrumentType.HV_SWITCH_MECHANICAL_TESTER -> {
                 println("MeasurementDataParserFactory: 返回 HvSwitchMechanicalTesterParser")
                 HvSwitchMechanicalTesterParser()
@@ -121,6 +125,36 @@ object MeasurementDataParserFactory {
             InstrumentType.WINDING_DEFORMATION_IMPEDANCE_TESTER -> {
                 println("MeasurementDataParserFactory: 返回 WindingDeformationImpedanceTesterParser")
                 WindingDeformationImpedanceTesterParser()
+            }
+            InstrumentType.RELATIVE_DIELECTRIC_LOSS_CAPACITANCE_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 RelativeDielectricLossCapacitanceTesterParser")
+                RelativeDielectricLossCapacitanceTesterParser()
+            }
+            InstrumentType.SF6_COMPREHENSIVE_DETECTOR,
+            InstrumentType.SF6_MOISTURE_DETECTOR,
+            InstrumentType.SF6_PURITY_DETECTOR,
+            InstrumentType.SF6_DECOMPOSITION_PRODUCT_DETECTOR,
+            InstrumentType.SF6_MOISTURE_PURITY_DETECTOR,
+            InstrumentType.SF6_MOISTURE_DECOMPOSITION_DETECTOR,
+            InstrumentType.SF6_PURITY_DECOMPOSITION_DETECTOR -> {
+                println("MeasurementDataParserFactory: 返回 SF6DetectorParser")
+                SF6DetectorParser()
+            }
+            InstrumentType.DC_HV_GENERATOR -> {
+                println("MeasurementDataParserFactory: 返回 DcHvGeneratorParser")
+                DcHvGeneratorParser()
+            }
+            InstrumentType.PULSE_CURRENT_PARTIAL_DISCHARGE_DETECTOR -> {
+                println("MeasurementDataParserFactory: 返回 PulseCurrentPartialDischargeParser")
+                PulseCurrentPartialDischargeParser()
+            }
+            InstrumentType.DISSOLVED_GAS_IN_OIL_DETECTOR -> {
+                println("MeasurementDataParserFactory: 返回 DissolvedGasInOilParser")
+                DissolvedGasInOilParser()
+            }
+            InstrumentType.CAPACITANCE_INDUCTANCE_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 CapacitanceInductanceParser")
+                CapacitanceInductanceParser()
             }
             // TODO: 后续根据具体设备类型添加专用解析器
             // ...
@@ -232,6 +266,24 @@ enum class TimeUnit(val code: Int, val symbol: String, val displayName: String) 
 }
 
 /**
+ * 电感量单位枚举
+ * 根据单位码表定义
+ */
+enum class InductanceUnit(val code: Int, val symbol: String, val displayName: String) {
+    HENRY(0x1F, "H", "亨"),
+    MILLIHENRY(0x20, "mH", "毫亨"),
+    MICROHENRY(0x21, "μH", "微亨"),
+    NANOHENRY(0x22, "nH", "纳亨"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): InductanceUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
  * 电容量单位枚举
  * 根据单位码表定义
  */
@@ -245,6 +297,85 @@ enum class CapacitanceUnit(val code: Int, val symbol: String, val displayName: S
 
     companion object {
         fun fromCode(code: Int): CapacitanceUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
+ * 角度单位枚举
+ * 根据单位码表定义
+ */
+enum class AngleUnit(val code: Int, val symbol: String, val displayName: String) {
+    DEGREE(0x2E, "°", "度"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): AngleUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
+ * 百分比单位枚举
+ * 根据单位码表定义
+ */
+enum class PercentageUnit(val code: Int, val symbol: String, val displayName: String) {
+    PERCENT(0x08, "%", "百分比"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): PercentageUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
+ * 比值单位枚举（微升每升）
+ * 根据单位码表定义
+ */
+enum class RatioUnit(val code: Int, val symbol: String, val displayName: String) {
+    MICROLITER_PER_LITER(0x2D, "μL/L", "微升每升"),
+    PERCENT(0x08, "%", "百分比"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): RatioUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
+ * 温度单位枚举
+ * 根据单位码表定义
+ */
+enum class TemperatureUnit(val code: Int, val symbol: String, val displayName: String) {
+    CELSIUS(0x11, "℃", "摄氏度"),
+    FAHRENHEIT(0x12, "℉", "华氏度"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): TemperatureUnit {
+            return values().find { it.code == code } ?: UNKNOWN
+        }
+    }
+}
+
+/**
+ * 压力单位枚举
+ * 根据单位码表定义
+ */
+enum class PressureUnit(val code: Int, val symbol: String, val displayName: String) {
+    PASCAL(0x13, "Pa", "帕"),
+    KILOPASCAL(0x2B, "kPa", "千帕"),
+    MEGAPASCAL(0x2C, "MPa", "兆帕"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): PressureUnit {
             return values().find { it.code == code } ?: UNKNOWN
         }
     }
@@ -2139,6 +2270,982 @@ class LoopResistanceTesterParser : MeasurementDataParser {
 }
 
 /**
+ * 绝缘电阻测试仪测量数据
+ * 根据表D.14定义
+ */
+data class InsulationResistanceMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.INSULATION_RESISTANCE_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 测试电压和单位
+    val testVoltage: Float,
+    val voltageUnit: VoltageUnit,
+
+    // 绝缘电阻值
+    val resistance15s: Float,      // 加压15s绝缘电阻
+    val resistance60s: Float,      // 加压60s绝缘电阻
+    val resistance10min: Float,    // 加压10min绝缘电阻
+    val resistanceUnit: ResistanceUnit,
+
+    // 吸收比和极化指数
+    val absorptionRatio: Float,    // 吸收比
+    val polarizationIndex: Float   // 极化指数
+) : MeasurementData() {
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 绝缘电阻测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("测试电压: $testVoltage ${voltageUnit.symbol}")
+            appendLine()
+            appendLine("绝缘电阻:")
+            appendLine("  加压15s: $resistance15s ${resistanceUnit.symbol}")
+            appendLine("  加压60s: $resistance60s ${resistanceUnit.symbol}")
+            appendLine("  加压10min: $resistance10min ${resistanceUnit.symbol}")
+            appendLine()
+            appendLine("吸收比: $absorptionRatio")
+            appendLine("极化指数: $polarizationIndex")
+        }
+    }
+}
+
+/**
+ * 绝缘电阻测试仪解析器
+ * 根据表D.14实现
+ */
+class InsulationResistanceTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("InsulationResistanceTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：
+            // 7字节时间 + 4字节电压 + 1字节电压单位 + 3×4字节电阻 + 1字节电阻单位 + 2×4字节比值 = 33字节
+            if (data.size < 33) {
+                println("InsulationResistanceTesterParser: 数据长度不足，需要至少33字节")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("InsulationResistanceTesterParser: 测试时间=$testTime")
+
+            // [7:10] 测试电压 4字节 float
+            val testVoltage = buffer.float
+            println("InsulationResistanceTesterParser: 测试电压=$testVoltage")
+
+            // [11:11] 试验电压单位 1字节
+            val voltageUnitCode = buffer.get().toInt() and 0xFF
+            val voltageUnit = VoltageUnit.fromCode(voltageUnitCode)
+            println("InsulationResistanceTesterParser: 电压单位代码=0x${voltageUnitCode.toString(16)}, 单位=$voltageUnit")
+
+            // [12:15] 加压15s绝缘电阻 4字节 float
+            val resistance15s = buffer.float
+            println("InsulationResistanceTesterParser: 加压15s绝缘电阻=$resistance15s")
+
+            // [16:19] 加压60s绝缘电阻 4字节 float
+            val resistance60s = buffer.float
+            println("InsulationResistanceTesterParser: 加压60s绝缘电阻=$resistance60s")
+
+            // [20:23] 加压10min绝缘电阻 4字节 float
+            val resistance10min = buffer.float
+            println("InsulationResistanceTesterParser: 加压10min绝缘电阻=$resistance10min")
+
+            // [24:24] 电阻单位 1字节
+            val resistanceUnitCode = buffer.get().toInt() and 0xFF
+            val resistanceUnit = ResistanceUnit.fromCode(resistanceUnitCode)
+            println("InsulationResistanceTesterParser: 电阻单位代码=0x${resistanceUnitCode.toString(16)}, 单位=$resistanceUnit")
+
+            // [25:28] 吸收比 4字节 float
+            val absorptionRatio = buffer.float
+            println("InsulationResistanceTesterParser: 吸收比=$absorptionRatio")
+
+            // [29:32] 极化指数 4字节 float
+            val polarizationIndex = buffer.float
+            println("InsulationResistanceTesterParser: 极化指数=$polarizationIndex")
+
+            // 验证数据有效性
+            if (testVoltage.isNaN() || testVoltage.isInfinite() ||
+                resistance15s.isNaN() || resistance15s.isInfinite() ||
+                resistance60s.isNaN() || resistance60s.isInfinite() ||
+                resistance10min.isNaN() || resistance10min.isInfinite() ||
+                absorptionRatio.isNaN() || absorptionRatio.isInfinite() ||
+                polarizationIndex.isNaN() || polarizationIndex.isInfinite()) {
+                println("InsulationResistanceTesterParser: 数据无效（NaN或Infinite）")
+                return null
+            }
+
+            println("InsulationResistanceTesterParser: 解析成功")
+            return InsulationResistanceMeasurementData(
+                instrumentType = InstrumentType.INSULATION_RESISTANCE_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                testVoltage = testVoltage,
+                voltageUnit = voltageUnit,
+                resistance15s = resistance15s,
+                resistance60s = resistance60s,
+                resistance10min = resistance10min,
+                resistanceUnit = resistanceUnit,
+                absorptionRatio = absorptionRatio,
+                polarizationIndex = polarizationIndex
+            )
+
+        } catch (e: Exception) {
+            println("InsulationResistanceTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * 直流高压发生器测量数据
+ * 根据表D.15/D.2定义
+ */
+data class DcHvGeneratorMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.DC_HV_GENERATOR,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 直流耐压试验数据
+    val testVoltage: Float?,           // 试验电压
+    val testVoltageUnit: VoltageUnit?,
+    val testCurrent: Float?,           // 试验电流
+    val testCurrentUnit: CurrentUnit?,
+
+    // 金属氧化物避雷器直流泄漏电流试验数据
+    val voltage75Percent: Float?,      // 75%电压值
+    val voltage75PercentUnit: VoltageUnit?,
+    val current75Percent: Float?,      // 75%电流值
+    val current75PercentUnit: CurrentUnit?,
+
+    // 试验维持时间
+    val testDuration: Int?,            // 耐压维持时间
+    val durationUnit: TimeUnit?        // 时间单位
+) : MeasurementData() {
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 直流高压发生器测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine()
+
+            // 直流耐压试验数据
+            if (testVoltage != null || testCurrent != null) {
+                appendLine("直流耐压试验:")
+                testVoltage?.let {
+                    appendLine("  试验电压: $it ${testVoltageUnit?.symbol ?: ""}")
+                }
+                testCurrent?.let {
+                    appendLine("  试验电流: $it ${testCurrentUnit?.symbol ?: ""}")
+                }
+                appendLine()
+            }
+
+            // 金属氧化物避雷器直流泄漏电流试验数据
+            if (voltage75Percent != null || current75Percent != null) {
+                appendLine("金属氧化物避雷器直流泄漏电流试验:")
+                voltage75Percent?.let {
+                    appendLine("  75%电压值: $it ${voltage75PercentUnit?.symbol ?: ""}")
+                }
+                current75Percent?.let {
+                    appendLine("  75%电流值: $it ${current75PercentUnit?.symbol ?: ""}")
+                }
+                appendLine()
+            }
+
+            // 试验维持时间
+            if (testDuration != null) {
+                appendLine("试验维持时间: $testDuration ${durationUnit?.symbol ?: ""}")
+            }
+        }
+    }
+}
+
+/**
+ * 直流高压发生器解析器
+ * 根据表D.15/D.2实现
+ */
+class DcHvGeneratorParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("DcHvGeneratorParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 基本数据
+            if (data.size < 30) {
+                println("DcHvGeneratorParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("DcHvGeneratorParser: 测试时间=$testTime")
+
+            // [7:10] 试验电压 4字节 float
+            val testVoltage = buffer.float
+            println("DcHvGeneratorParser: 试验电压=$testVoltage")
+
+            // [11:11] 试验电压单位 1字节
+            val testVoltageUnitCode = buffer.get().toInt() and 0xFF
+            val testVoltageUnit = VoltageUnit.fromCode(testVoltageUnitCode)
+            println("DcHvGeneratorParser: 试验电压单位代码=0x${testVoltageUnitCode.toString(16)}")
+
+            // [12:15] 试验电流 4字节 float
+            val testCurrent = buffer.float
+            println("DcHvGeneratorParser: 试验电流=$testCurrent")
+
+            // [16:16] 试验电流单位 1字节
+            val testCurrentUnitCode = buffer.get().toInt() and 0xFF
+            val testCurrentUnit = CurrentUnit.fromCode(testCurrentUnitCode)
+            println("DcHvGeneratorParser: 试验电流单位代码=0x${testCurrentUnitCode.toString(16)}")
+
+            // [17:20] 75%电压值 4字节 float
+            val voltage75Percent = buffer.float
+            println("DcHvGeneratorParser: 75%电压值=$voltage75Percent")
+
+            // [21:21] 75%电压单位 1字节
+            val voltage75PercentUnitCode = buffer.get().toInt() and 0xFF
+            val voltage75PercentUnit = VoltageUnit.fromCode(voltage75PercentUnitCode)
+            println("DcHvGeneratorParser: 75%电压单位代码=0x${voltage75PercentUnitCode.toString(16)}")
+
+            // [22:25] 75%电流值 4字节 float
+            val current75Percent = buffer.float
+            println("DcHvGeneratorParser: 75%电流值=$current75Percent")
+
+            // [26:26] 75%电流单位 1字节
+            val current75PercentUnitCode = buffer.get().toInt() and 0xFF
+            val current75PercentUnit = CurrentUnit.fromCode(current75PercentUnitCode)
+            println("DcHvGeneratorParser: 75%电流单位代码=0x${current75PercentUnitCode.toString(16)}")
+
+            // [27:28] 试验维持时间 2字节 uint16
+            val testDuration = if (buffer.position() + 2 <= data.size) {
+                buffer.short.toInt() and 0xFFFF
+            } else null
+            println("DcHvGeneratorParser: 试验维持时间=$testDuration")
+
+            // [29:29] 时间单位 1字节
+            val durationUnit = if (buffer.position() + 1 <= data.size) {
+                TimeUnit.fromCode(buffer.get().toInt() and 0xFF)
+            } else null
+            println("DcHvGeneratorParser: 时间单位=$durationUnit")
+
+            println("DcHvGeneratorParser: 解析成功")
+            return DcHvGeneratorMeasurementData(
+                instrumentType = InstrumentType.DC_HV_GENERATOR,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                testVoltage = if (testVoltage.isValidFloat()) testVoltage else null,
+                testVoltageUnit = if (testVoltage.isValidFloat()) testVoltageUnit else null,
+                testCurrent = if (testCurrent.isValidFloat()) testCurrent else null,
+                testCurrentUnit = if (testCurrent.isValidFloat()) testCurrentUnit else null,
+                voltage75Percent = if (voltage75Percent.isValidFloat()) voltage75Percent else null,
+                voltage75PercentUnit = if (voltage75Percent.isValidFloat()) voltage75PercentUnit else null,
+                current75Percent = if (current75Percent.isValidFloat()) current75Percent else null,
+                current75PercentUnit = if (current75Percent.isValidFloat()) current75PercentUnit else null,
+                testDuration = testDuration,
+                durationUnit = durationUnit
+            )
+
+        } catch (e: Exception) {
+            println("DcHvGeneratorParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 检查Float是否为有效数据
+     */
+    private fun Float.isValidFloat(): Boolean {
+        return !this.isNaN() && !this.isInfinite()
+    }
+}
+
+/**
+ * 脉冲电流法局部放电仪测量数据
+ * 根据表D.16/D.3定义
+ */
+data class PulseCurrentPartialDischargeMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.PULSE_CURRENT_PARTIAL_DISCHARGE_DETECTOR,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 电压数据
+    val preVoltage: Float,              // 预加电压
+    val measureVoltage: Float,          // 测量电压（30分钟或60分钟）
+    val voltageUnit: VoltageUnit,
+
+    // 背景噪声
+    val backgroundNoise: Float,         // 升压前背景噪声，单位pC
+
+    // 电压频率
+    val voltageFrequency: Float?,       // 电压频率，单位Hz
+
+    // 不同时间点的放电量（单位pC）
+    val discharge5min: Float,
+    val discharge10min: Float,
+    val discharge15min: Float,
+    val discharge20min: Float,
+    val discharge25min: Float,
+    val discharge30min: Float,
+    val discharge35min: Float,
+    val discharge40min: Float,
+    val discharge45min: Float,
+    val discharge50min: Float,
+    val discharge55min: Float,
+    val discharge60min: Float,
+
+    // 噪声与放电量单位
+    val dischargeUnit: String,          // 默认为pC
+
+    // 起始和熄灭放电电压
+    val startDischargeVoltage: Float?,  // 起始放电电压
+    val extinctDischargeVoltage: Float?, // 熄灭放电电压
+
+    // 预加电压时间
+    val preVoltageDuration: Float?      // 预加电压时间
+) : MeasurementData() {
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 脉冲电流法局部放电测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine()
+
+            appendLine("预加电压: $preVoltage ${voltageUnit.symbol}")
+            appendLine("测量电压: $measureVoltage ${voltageUnit.symbol}")
+            voltageFrequency?.let { appendLine("电压频率: $it Hz") }
+            appendLine("升压前背景噪声: $backgroundNoise $dischargeUnit")
+            appendLine()
+
+            appendLine("放电量测试数据 ($dischargeUnit):")
+            appendLine("  5分钟: $discharge5min")
+            appendLine("  10分钟: $discharge10min")
+            appendLine("  15分钟: $discharge15min")
+            appendLine("  20分钟: $discharge20min")
+            appendLine("  25分钟: $discharge25min")
+            appendLine("  30分钟: $discharge30min")
+            appendLine("  35分钟: $discharge35min")
+            appendLine("  40分钟: $discharge40min")
+            appendLine("  45分钟: $discharge45min")
+            appendLine("  50分钟: $discharge50min")
+            appendLine("  55分钟: $discharge55min")
+            appendLine("  60分钟: $discharge60min")
+            appendLine()
+
+            startDischargeVoltage?.let { appendLine("起始放电电压: $it ${voltageUnit.symbol}") }
+            extinctDischargeVoltage?.let { appendLine("熄灭放电电压: $it ${voltageUnit.symbol}") }
+            preVoltageDuration?.let { appendLine("预加电压时间: $it") }
+        }
+    }
+}
+
+/**
+ * 脉冲电流法局部放电仪解析器
+ * 根据表D.16/D.3实现
+ */
+class PulseCurrentPartialDischargeParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("PulseCurrentPartialDischargeParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 基本数据
+            if (data.size < 73) {
+                println("PulseCurrentPartialDischargeParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("PulseCurrentPartialDischargeParser: 测试时间=$testTime")
+
+            // [7:10] 预加电压 4字节 float
+            val preVoltage = buffer.float
+
+            // [11:14] 测量电压 4字节 float
+            val measureVoltage = buffer.float
+
+            // [15:15] 电压单位 1字节
+            val voltageUnitCode = buffer.get().toInt() and 0xFF
+            val voltageUnit = VoltageUnit.fromCode(voltageUnitCode)
+
+            // [16:19] 升压前背景噪声 4字节 float
+            val backgroundNoise = buffer.float
+
+            // [20:23] 电压频率 4字节 float
+            val voltageFrequency = buffer.float
+
+            // [24:71] 12个时间点的放电量，每个4字节 float
+            val discharge5min = buffer.float
+            val discharge10min = buffer.float
+            val discharge15min = buffer.float
+            val discharge20min = buffer.float
+            val discharge25min = buffer.float
+            val discharge30min = buffer.float
+            val discharge35min = buffer.float
+            val discharge40min = buffer.float
+            val discharge45min = buffer.float
+            val discharge50min = buffer.float
+            val discharge55min = buffer.float
+            val discharge60min = buffer.float
+
+            // [72:72] 噪声与放电量单位 1字节
+            val dischargeUnitCode = buffer.get().toInt() and 0xFF
+            val dischargeUnit = "pC"  // 默认为pC
+
+            // [73:76] 起始放电电压 4字节 float（可选）
+            val startDischargeVoltage = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isValidFloat()) value else null
+            } else null
+
+            // [77:80] 熄灭放电电压 4字节 float（可选）
+            val extinctDischargeVoltage = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isValidFloat()) value else null
+            } else null
+
+            // [81:84] 预加电压时间 4字节 float（可选）
+            val preVoltageDuration = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isValidFloat()) value else null
+            } else null
+
+            // 验证必选数据有效性
+            if (preVoltage.isNaN() || preVoltage.isInfinite() ||
+                measureVoltage.isNaN() || measureVoltage.isInfinite() ||
+                backgroundNoise.isNaN() || backgroundNoise.isInfinite()) {
+                println("PulseCurrentPartialDischargeParser: 必选数据无效")
+                return null
+            }
+
+            println("PulseCurrentPartialDischargeParser: 解析成功")
+            return PulseCurrentPartialDischargeMeasurementData(
+                instrumentType = InstrumentType.PULSE_CURRENT_PARTIAL_DISCHARGE_DETECTOR,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                preVoltage = preVoltage,
+                measureVoltage = measureVoltage,
+                voltageUnit = voltageUnit,
+                backgroundNoise = backgroundNoise,
+                voltageFrequency = if (voltageFrequency.isValidFloat()) voltageFrequency else null,
+                discharge5min = discharge5min,
+                discharge10min = discharge10min,
+                discharge15min = discharge15min,
+                discharge20min = discharge20min,
+                discharge25min = discharge25min,
+                discharge30min = discharge30min,
+                discharge35min = discharge35min,
+                discharge40min = discharge40min,
+                discharge45min = discharge45min,
+                discharge50min = discharge50min,
+                discharge55min = discharge55min,
+                discharge60min = discharge60min,
+                dischargeUnit = dischargeUnit,
+                startDischargeVoltage = startDischargeVoltage,
+                extinctDischargeVoltage = extinctDischargeVoltage,
+                preVoltageDuration = preVoltageDuration
+            )
+
+        } catch (e: Exception) {
+            println("PulseCurrentPartialDischargeParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 检查Float是否为有效数据
+     */
+    private fun Float.isValidFloat(): Boolean {
+        return !this.isNaN() && !this.isInfinite()
+    }
+}
+
+/**
+ * 油中溶解气体检测仪测量数据
+ * 根据表D.17/D.4定义
+ */
+data class DissolvedGasInOilMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.DISSOLVED_GAS_IN_OIL_DETECTOR,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 气体含量（必选）
+    val h2: Float,          // 氢气H2
+    val ch4: Float,         // 甲烷CH4
+    val c2h4: Float,        // 乙烯C2H4
+    val c2h6: Float,        // 乙烷C2H6
+    val c2h2: Float,        // 乙炔C2H2
+    val co: Float,          // 一氧化碳CO
+    val co2: Float,         // 二氧化碳CO2
+    val totalHydrocarbon: Float,  // 总烃
+
+    // 气体含量单位
+    val gasUnit: RatioUnit,  // 默认为微升每升（μL/L）
+
+    // 可选气体含量
+    val o2: Float?,         // 氧气O2
+    val n2: Float?          // 氮气N2
+) : MeasurementData() {
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 油中溶解气体测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine()
+
+            appendLine("气体含量 (${gasUnit.symbol}):")
+            appendLine("  氢气 H2: $h2")
+            appendLine("  甲烷 CH4: $ch4")
+            appendLine("  乙烯 C2H4: $c2h4")
+            appendLine("  乙烷 C2H6: $c2h6")
+            appendLine("  乙炔 C2H2: $c2h2")
+            appendLine("  一氧化碳 CO: $co")
+            appendLine("  二氧化碳 CO2: $co2")
+            appendLine("  总烃: $totalHydrocarbon")
+
+            if (o2 != null || n2 != null) {
+                appendLine()
+                o2?.let { appendLine("  氧气 O2: $it") }
+                n2?.let { appendLine("  氮气 N2: $it") }
+            }
+        }
+    }
+}
+
+/**
+ * 油中溶解气体检测仪解析器
+ * 根据表D.17/D.4实现
+ */
+class DissolvedGasInOilParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("DissolvedGasInOilParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 8×4字节气体 + 1字节单位 = 40字节
+            if (data.size < 40) {
+                println("DissolvedGasInOilParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("DissolvedGasInOilParser: 测试时间=$testTime")
+
+            // [7:10] 氢气H2 4字节 float
+            val h2 = buffer.float
+
+            // [11:14] 甲烷CH4 4字节 float
+            val ch4 = buffer.float
+
+            // [15:18] 乙烯C2H4 4字节 float
+            val c2h4 = buffer.float
+
+            // [19:22] 乙烷C2H6 4字节 float
+            val c2h6 = buffer.float
+
+            // [23:26] 乙炔C2H2 4字节 float
+            val c2h2 = buffer.float
+
+            // [27:30] 一氧化碳CO 4字节 float
+            val co = buffer.float
+
+            // [31:34] 二氧化碳CO2 4字节 float
+            val co2 = buffer.float
+
+            // [35:38] 总烃 4字节 float
+            val totalHydrocarbon = buffer.float
+
+            // [39:39] 气体含量单位 1字节
+            val gasUnitCode = buffer.get().toInt() and 0xFF
+            val gasUnit = RatioUnit.fromCode(gasUnitCode)
+            println("DissolvedGasInOilParser: 气体含量单位代码=0x${gasUnitCode.toString(16)}")
+
+            // [40:43] 氧气O2 4字节 float（可选）
+            val o2 = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isValidFloat()) value else null
+            } else null
+
+            // [44:47] 氮气N2 4字节 float（可选）
+            val n2 = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isValidFloat()) value else null
+            } else null
+
+            // 验证必选数据有效性
+            if (h2.isNaN() || h2.isInfinite() ||
+                ch4.isNaN() || ch4.isInfinite() ||
+                c2h4.isNaN() || c2h4.isInfinite() ||
+                c2h6.isNaN() || c2h6.isInfinite() ||
+                c2h2.isNaN() || c2h2.isInfinite() ||
+                co.isNaN() || co.isInfinite() ||
+                co2.isNaN() || co2.isInfinite() ||
+                totalHydrocarbon.isNaN() || totalHydrocarbon.isInfinite()) {
+                println("DissolvedGasInOilParser: 必选数据无效")
+                return null
+            }
+
+            println("DissolvedGasInOilParser: 解析成功")
+            return DissolvedGasInOilMeasurementData(
+                instrumentType = InstrumentType.DISSOLVED_GAS_IN_OIL_DETECTOR,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                h2 = h2,
+                ch4 = ch4,
+                c2h4 = c2h4,
+                c2h6 = c2h6,
+                c2h2 = c2h2,
+                co = co,
+                co2 = co2,
+                totalHydrocarbon = totalHydrocarbon,
+                gasUnit = gasUnit,
+                o2 = o2,
+                n2 = n2
+            )
+
+        } catch (e: Exception) {
+            println("DissolvedGasInOilParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 检查Float是否为有效数据
+     */
+    private fun Float.isValidFloat(): Boolean {
+        return !this.isNaN() && !this.isInfinite()
+    }
+}
+
+/**
+ * 电容电感测试仪测量数据
+ * 根据表D.18/D.5定义
+ */
+data class CapacitanceInductanceMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.CAPACITANCE_INDUCTANCE_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 测试类型
+    val testType: TestType,
+
+    // 电容量测试数据
+    val capacitance: Float?,
+    val capacitanceUnit: CapacitanceUnit?,
+
+    // 电感测试数据
+    val inductance: Float?,
+    val inductanceUnit: InductanceUnit?
+) : MeasurementData() {
+
+    /**
+     * 测试类型枚举
+     */
+    enum class TestType(val code: Int, val displayName: String) {
+        CAPACITANCE(0x01, "电容量测试"),
+        INDUCTANCE(0x02, "电感测试"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): TestType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 电容电感测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("测试类型: ${testType.displayName}")
+            appendLine()
+
+            when (testType) {
+                TestType.CAPACITANCE -> {
+                    capacitance?.let {
+                        appendLine("电容量: $it ${capacitanceUnit?.symbol ?: ""}")
+                    }
+                }
+                TestType.INDUCTANCE -> {
+                    inductance?.let {
+                        appendLine("电感值: $it ${inductanceUnit?.symbol ?: ""}")
+                    }
+                }
+                else -> {
+                    appendLine("未知测试类型")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 电容电感测试仪解析器
+ * 根据表D.18/D.5实现
+ */
+class CapacitanceInductanceParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("CapacitanceInductanceParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 1字节测试类型 = 8字节
+            if (data.size < 8) {
+                println("CapacitanceInductanceParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("CapacitanceInductanceParser: 测试时间=$testTime")
+
+            // [7:7] 测试类型 1字节
+            val testTypeCode = buffer.get().toInt() and 0xFF
+            val testType = CapacitanceInductanceMeasurementData.TestType.fromCode(testTypeCode)
+            println("CapacitanceInductanceParser: 测试类型代码=0x${testTypeCode.toString(16)}, 类型=$testType")
+
+            var capacitance: Float? = null
+            var capacitanceUnit: CapacitanceUnit? = null
+            var inductance: Float? = null
+            var inductanceUnit: InductanceUnit? = null
+
+            when (testType) {
+                CapacitanceInductanceMeasurementData.TestType.CAPACITANCE -> {
+                    // [8:11] 电容量值 4字节 float
+                    if (buffer.position() + 4 <= data.size) {
+                        capacitance = buffer.float
+                        println("CapacitanceInductanceParser: 电容量=$capacitance")
+                    }
+
+                    // [12:12] 电容量单位 1字节
+                    if (buffer.position() + 1 <= data.size) {
+                        val unitCode = buffer.get().toInt() and 0xFF
+                        capacitanceUnit = CapacitanceUnit.fromCode(unitCode)
+                        println("CapacitanceInductanceParser: 电容量单位代码=0x${unitCode.toString(16)}")
+                    }
+
+                    // 验证数据有效性
+                    if (capacitance == null || capacitance.isNaN() || capacitance.isInfinite()) {
+                        println("CapacitanceInductanceParser: 电容量数据无效")
+                        return null
+                    }
+                }
+
+                CapacitanceInductanceMeasurementData.TestType.INDUCTANCE -> {
+                    // 跳过电容量字段 [8:12]
+                    if (buffer.position() + 5 <= data.size) {
+                        buffer.position(buffer.position() + 5)
+                    }
+
+                    // [13:16] 电感值 4字节 float
+                    if (buffer.position() + 4 <= data.size) {
+                        inductance = buffer.float
+                        println("CapacitanceInductanceParser: 电感值=$inductance")
+                    }
+
+                    // [17:17] 电感单位 1字节
+                    if (buffer.position() + 1 <= data.size) {
+                        val unitCode = buffer.get().toInt() and 0xFF
+                        inductanceUnit = InductanceUnit.fromCode(unitCode)
+                        println("CapacitanceInductanceParser: 电感单位代码=0x${unitCode.toString(16)}")
+                    }
+
+                    // 验证数据有效性
+                    if (inductance == null || inductance.isNaN() || inductance.isInfinite()) {
+                        println("CapacitanceInductanceParser: 电感数据无效")
+                        return null
+                    }
+                }
+
+                else -> {
+                    println("CapacitanceInductanceParser: 未知测试类型")
+                    return null
+                }
+            }
+
+            println("CapacitanceInductanceParser: 解析成功")
+            return CapacitanceInductanceMeasurementData(
+                instrumentType = InstrumentType.CAPACITANCE_INDUCTANCE_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                testType = testType,
+                capacitance = capacitance,
+                capacitanceUnit = capacitanceUnit,
+                inductance = inductance,
+                inductanceUnit = inductanceUnit
+            )
+
+        } catch (e: Exception) {
+            println("CapacitanceInductanceParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
  * 高压开关机械特性测试仪测量数据
  * 根据表D.7定义
  */
@@ -3716,10 +4823,542 @@ class WindingDeformationImpedanceTesterParser : MeasurementDataParser {
     }
 }
 
+/**
+ * 相对介质损耗及电容测试仪测量数据
+ * 根据表D.1定义
+ */
+data class RelativeDielectricLossCapacitanceMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.RELATIVE_DIELECTRIC_LOSS_CAPACITANCE_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 参考端取样方式
+    val referenceSamplingMode: ReferenceSamplingMode,
+
+    // 参考端电流/电压
+    val referenceValue: Float,
+    val referenceUnit: String,  // 根据取样方式，可能是电流单位或电压单位
+
+    // 试品端电流
+    val testCurrent: Float,
+    val testCurrentUnit: CurrentUnit,
+
+    // 电容量
+    val capacitance: Float,
+    val capacitanceUnit: CapacitanceUnit,
+
+    // 介质损耗角差
+    val dielectricLossAngleDifference: Float,
+    val angleDifferenceUnit: AngleUnit,
+
+    // 介质损耗
+    val dielectricLoss: Float,
+    val dielectricLossUnit: PercentageUnit,
+
+    // 作业类型
+    val workType: WorkType
+) : MeasurementData() {
+
+    /**
+     * 参考端取样方式
+     */
+    enum class ReferenceSamplingMode(val code: Int, val displayName: String) {
+        CURRENT(0x00, "电流方式"),
+        VOLTAGE(0x01, "电压方式"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): ReferenceSamplingMode {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 作业类型
+     */
+    enum class WorkType(val code: Int, val displayName: String) {
+        LIVE_DETECTION(0x01, "带电检测"),
+        POWER_OFF_TEST(0x02, "停电试验"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): WorkType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 相对介质损耗及电容测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("参考端取样方式: ${referenceSamplingMode.displayName}")
+            appendLine("参考端${if (referenceSamplingMode == ReferenceSamplingMode.CURRENT) "电流" else "电压"}: $referenceValue $referenceUnit")
+            appendLine("试品端电流: $testCurrent ${testCurrentUnit.symbol}")
+            appendLine("电容量: $capacitance ${capacitanceUnit.symbol}")
+            appendLine("介质损耗角差: $dielectricLossAngleDifference ${angleDifferenceUnit.symbol}")
+            appendLine("介质损耗: $dielectricLoss ${dielectricLossUnit.symbol}")
+            appendLine("作业类型: ${workType.displayName}")
+        }
+    }
+}
+
+/**
+ * 相对介质损耗及电容测试仪解析器
+ * 根据表D.1实现
+ */
+class RelativeDielectricLossCapacitanceTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("RelativeDielectricLossCapacitanceTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 基本数据
+            if (data.size < 33) {
+                println("RelativeDielectricLossCapacitanceTesterParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("RelativeDielectricLossCapacitanceTesterParser: 测试时间=$testTime")
+
+            // [7:7] 参考端取样方式 1字节
+            val referenceSamplingModeCode = buffer.get().toInt() and 0xFF
+            val referenceSamplingMode = RelativeDielectricLossCapacitanceMeasurementData.ReferenceSamplingMode.fromCode(referenceSamplingModeCode)
+            println("RelativeDielectricLossCapacitanceTesterParser: 参考端取样方式=$referenceSamplingMode")
+
+            // [8:11] 参考端电流/电压 4字节 float
+            val referenceValue = buffer.float
+
+            // [12:12] 参考端电流/电压单位 1字节
+            val referenceUnitCode = buffer.get().toInt() and 0xFF
+            val referenceUnit = if (referenceSamplingMode == RelativeDielectricLossCapacitanceMeasurementData.ReferenceSamplingMode.CURRENT) {
+                CurrentUnit.fromCode(referenceUnitCode).symbol
+            } else {
+                VoltageUnit.fromCode(referenceUnitCode).symbol
+            }
+
+            // [13:16] 试品端电流 4字节 float
+            val testCurrent = buffer.float
+
+            // [17:17] 试品端电流单位 1字节
+            val testCurrentUnitCode = buffer.get().toInt() and 0xFF
+            val testCurrentUnit = CurrentUnit.fromCode(testCurrentUnitCode)
+
+            // [18:21] 电容量 4字节 float
+            val capacitance = buffer.float
+
+            // [22:22] 电容量单位 1字节
+            val capacitanceUnitCode = buffer.get().toInt() and 0xFF
+            val capacitanceUnit = CapacitanceUnit.fromCode(capacitanceUnitCode)
+
+            // [23:26] 介质损耗角差 4字节 float
+            val dielectricLossAngleDifference = buffer.float
+
+            // [27:27] 角差单位 1字节
+            val angleDifferenceUnitCode = buffer.get().toInt() and 0xFF
+            val angleDifferenceUnit = AngleUnit.fromCode(angleDifferenceUnitCode)
+
+            // [28:31] 介质损耗 4字节 float
+            val dielectricLoss = buffer.float
+
+            // [32:32] 介质损耗单位 1字节
+            val dielectricLossUnitCode = buffer.get().toInt() and 0xFF
+            val dielectricLossUnit = PercentageUnit.fromCode(dielectricLossUnitCode)
+
+            // [33:33] 作业类型 1字节
+            val workTypeCode = if (buffer.position() < data.size) {
+                buffer.get().toInt() and 0xFF
+            } else {
+                0xFF
+            }
+            val workType = RelativeDielectricLossCapacitanceMeasurementData.WorkType.fromCode(workTypeCode)
+
+            println("RelativeDielectricLossCapacitanceTesterParser: 解析成功")
+            return RelativeDielectricLossCapacitanceMeasurementData(
+                instrumentType = InstrumentType.RELATIVE_DIELECTRIC_LOSS_CAPACITANCE_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                referenceSamplingMode = referenceSamplingMode,
+                referenceValue = referenceValue,
+                referenceUnit = referenceUnit,
+                testCurrent = testCurrent,
+                testCurrentUnit = testCurrentUnit,
+                capacitance = capacitance,
+                capacitanceUnit = capacitanceUnit,
+                dielectricLossAngleDifference = dielectricLossAngleDifference,
+                angleDifferenceUnit = angleDifferenceUnit,
+                dielectricLoss = dielectricLoss,
+                dielectricLossUnit = dielectricLossUnit,
+                workType = workType
+            )
+
+        } catch (e: Exception) {
+            println("RelativeDielectricLossCapacitanceTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * SF6综合检测仪测量数据
+ * 根据表D.2定义
+ * 适用于所有SF6检测仪类型
+ * 注意：所有数据字段都会被解析，无效数据会自动转为null
+ */
+data class SF6DetectorMeasurementData(
+    override val instrumentType: InstrumentType,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 仪器类型
+    val detectorType: SF6DetectorType,
+
+    // 分解产物数据（无效数据为null）
+    val so2: Float?,           // SO2含量 μL/L
+    val h2s: Float?,           // H2S含量 μL/L
+    val co: Float?,            // CO含量 μL/L
+    val hf: Float?,            // HF含量 μL/L
+    val h2: Float?,            // H2含量 μL/L
+    val cf4: Float?,           // CF4含量 μL/L
+    val cs2: Float?,           // CS2含量 μL/L
+    val o2: Float?,            // O2含量 %
+
+    // 微水数据（无效数据为null）
+    val dewPoint: Float?,      // 露点 ℃
+    val humidity: Float?,      // 湿度 μL/L
+    val humidity20C: Float?,   // 20℃湿度 μL/L
+
+    // 纯度数据（无效数据为null）
+    val sf6PurityV: Float?,    // SF6纯度体积比 V%
+    val sf6PurityW: Float?,    // SF6纯度质量比 W%
+    val cf4VolumeRatio: Float?,    // CF4体积比 V%
+    val cf4MassRatio: Float?,      // CF4质量比 W%
+    val n2VolumeRatio: Float?,     // N2体积比 V%
+    val n2MassRatio: Float?,       // N2质量比 W%
+    val airVolumeRatio: Float?,    // 空气体积比 V%
+    val airMassRatio: Float?,      // 空气质量比 W%
+    val sf6Cf4PurityV: Float?,     // SF6+CF4纯度体积比 V%
+    val sf6Cf4PurityW: Float?,     // SF6+CF4纯度质量比 W%
+    val sf6N2PurityV: Float?,      // SF6+N2纯度体积比 V%
+    val sf6N2PurityW: Float?,      // SF6+N2纯度质量比 W%
+
+    // 环境数据（无效数据为null）
+    val temperature: Float?,       // 温度 ℃
+    val environmentHumidity: Float?,  // 环境湿度 %
+    val pressure20C: Float?,       // 20℃压力值
+
+    // 作业类型
+    val workType: WorkType
+) : MeasurementData() {
+
+    /**
+     * SF6检测仪类型
+     */
+    enum class SF6DetectorType(val code: Int, val displayName: String) {
+        COMPREHENSIVE(0x10, "SF6综合测试仪"),
+        MOISTURE(0x11, "SF6微水检测仪"),
+        PURITY(0x12, "SF6纯度检测仪"),
+        DECOMPOSITION(0x13, "SF6分解产物检测仪"),
+        MOISTURE_PURITY(0x14, "SF6微水纯度检测仪"),
+        MOISTURE_DECOMPOSITION(0x15, "SF6微水分解产物检测仪"),
+        PURITY_DECOMPOSITION(0x16, "SF6纯度分解产物检测仪"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): SF6DetectorType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 作业类型
+     */
+    enum class WorkType(val code: Int, val displayName: String) {
+        LIVE_DETECTION(0x01, "带电检测"),
+        POWER_OFF_TEST(0x02, "停电试验"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): WorkType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== SF6检测数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("仪器类型: ${detectorType.displayName}")
+            appendLine()
+
+            // 分解产物数据
+            if (so2 != null || h2s != null || co != null || hf != null ||
+                h2 != null || cf4 != null || cs2 != null || o2 != null) {
+                appendLine("--- 分解产物 ---")
+                so2?.let { appendLine("SO2: $it μL/L") }
+                h2s?.let { appendLine("H2S: $it μL/L") }
+                co?.let { appendLine("CO: $it μL/L") }
+                hf?.let { appendLine("HF: $it μL/L") }
+                h2?.let { appendLine("H2: $it μL/L") }
+                cf4?.let { appendLine("CF4: $it μL/L") }
+                cs2?.let { appendLine("CS2: $it μL/L") }
+                o2?.let { appendLine("O2: $it %") }
+                appendLine()
+            }
+
+            // 微水数据
+            if (dewPoint != null || humidity != null || humidity20C != null) {
+                appendLine("--- 微水 ---")
+                dewPoint?.let { appendLine("露点: $it ℃") }
+                humidity?.let { appendLine("湿度: $it μL/L") }
+                humidity20C?.let { appendLine("20℃湿度: $it μL/L") }
+                appendLine()
+            }
+
+            // 纯度数据
+            if (sf6PurityV != null || sf6PurityW != null || cf4VolumeRatio != null ||
+                n2VolumeRatio != null || airVolumeRatio != null) {
+                appendLine("--- 纯度 ---")
+                sf6PurityV?.let { appendLine("SF6纯度(V): $it %") }
+                sf6PurityW?.let { appendLine("SF6纯度(W): $it %") }
+                cf4VolumeRatio?.let { appendLine("CF4体积比(V): $it %") }
+                cf4MassRatio?.let { appendLine("CF4质量比(W): $it %") }
+                n2VolumeRatio?.let { appendLine("N2体积比(V): $it %") }
+                n2MassRatio?.let { appendLine("N2质量比(W): $it %") }
+                airVolumeRatio?.let { appendLine("空气体积比(V): $it %") }
+                airMassRatio?.let { appendLine("空气质量比(W): $it %") }
+                sf6Cf4PurityV?.let { appendLine("SF6+CF4纯度(V): $it %") }
+                sf6Cf4PurityW?.let { appendLine("SF6+CF4纯度(W): $it %") }
+                sf6N2PurityV?.let { appendLine("SF6+N2纯度(V): $it %") }
+                sf6N2PurityW?.let { appendLine("SF6+N2纯度(W): $it %") }
+                appendLine()
+            }
+
+            // 环境数据
+            if (temperature != null || environmentHumidity != null || pressure20C != null) {
+                appendLine("--- 环境 ---")
+                temperature?.let { appendLine("温度: $it ℃") }
+                environmentHumidity?.let { appendLine("环境湿度: $it %") }
+                pressure20C?.let { appendLine("20℃压力: $it") }
+                appendLine()
+            }
+
+            appendLine("作业类型: ${workType.displayName}")
+        }
+    }
+}
+
+/**
+ * SF6检测仪解析器
+ * 根据表D.2实现
+ * 适用于所有SF6检测仪类型
+ */
+class SF6DetectorParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("SF6DetectorParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 1字节仪器类型 + 基本数据
+            if (data.size < 113) {
+                println("SF6DetectorParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("SF6DetectorParser: 测试时间=$testTime")
+
+            // [7:7] 仪器类型 1字节
+            val detectorTypeCode = buffer.get().toInt() and 0xFF
+            val detectorType = SF6DetectorMeasurementData.SF6DetectorType.fromCode(detectorTypeCode)
+            println("SF6DetectorParser: 仪器类型=$detectorType")
+
+            // [8:11] SO2 μL/L 4字节 float
+            val so2 = buffer.float
+            // [12:15] H2S μL/L 4字节 float
+            val h2s = buffer.float
+            // [16:19] CO μL/L 4字节 float
+            val co = buffer.float
+            // [20:23] HF μL/L 4字节 float
+            val hf = buffer.float
+            // [24:27] H2 μL/L 4字节 float
+            val h2 = buffer.float
+            // [28:31] CF4 μL/L 4字节 float
+            val cf4 = buffer.float
+            // [32:35] CS2 μL/L 4字节 float
+            val cs2 = buffer.float
+            // [36:39] O2 % 4字节 float
+            val o2 = buffer.float
+
+            // [40:43] 露点 ℃ 4字节 float
+            val dewPoint = buffer.float
+            // [44:47] 湿度 μL/L 4字节 float
+            val humidity = buffer.float
+            // [48:51] 20℃湿度 μL/L 4字节 float
+            val humidity20C = buffer.float
+
+            // [52:55] SF6纯度 V% 4字节 float
+            val sf6PurityV = buffer.float
+            // [56:59] SF6纯度 W% 4字节 float
+            val sf6PurityW = buffer.float
+            // [60:63] CF4体积比 V% 4字节 float
+            val cf4VolumeRatio = buffer.float
+            // [64:67] CF4质量比 W% 4字节 float
+            val cf4MassRatio = buffer.float
+            // [68:71] N2体积比 V% 4字节 float
+            val n2VolumeRatio = buffer.float
+            // [72:75] N2质量比 W% 4字节 float
+            val n2MassRatio = buffer.float
+            // [76:79] 空气体积比 V% 4字节 float
+            val airVolumeRatio = buffer.float
+            // [80:83] 空气质量比 W% 4字节 float
+            val airMassRatio = buffer.float
+            // [84:87] SF6+CF4纯度 V% 4字节 float
+            val sf6Cf4PurityV = buffer.float
+            // [88:91] SF6+CF4纯度 W% 4字节 float
+            val sf6Cf4PurityW = buffer.float
+            // [92:95] SF6+N2纯度 V% 4字节 float
+            val sf6N2PurityV = buffer.float
+            // [96:99] SF6+N2纯度 W% 4字节 float
+            val sf6N2PurityW = buffer.float
+
+            // [100:103] 温度 ℃ 4字节 float
+            val temperature = buffer.float
+            // [104:107] 环境湿度 % 4字节 float
+            val environmentHumidity = buffer.float
+            // [108:111] 20℃压力 4字节 float
+            val pressure20C = buffer.float
+
+            // [112:112] 作业类型 1字节
+            val workTypeCode = buffer.get().toInt() and 0xFF
+            val workType = SF6DetectorMeasurementData.WorkType.fromCode(workTypeCode)
+
+            println("SF6DetectorParser: 解析成功")
+            return SF6DetectorMeasurementData(
+                instrumentType = InstrumentType.fromCode(detectorTypeCode),
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                detectorType = detectorType,
+                // 分解产物数据 - 全部解析，无效数据自动转为null
+                so2 = if (so2.isValidFloat()) so2 else null,
+                h2s = if (h2s.isValidFloat()) h2s else null,
+                co = if (co.isValidFloat()) co else null,
+                hf = if (hf.isValidFloat()) hf else null,
+                h2 = if (h2.isValidFloat()) h2 else null,
+                cf4 = if (cf4.isValidFloat()) cf4 else null,
+                cs2 = if (cs2.isValidFloat()) cs2 else null,
+                o2 = if (o2.isValidFloat()) o2 else null,
+                // 微水数据 - 全部解析，无效数据自动转为null
+                dewPoint = if (dewPoint.isValidFloat()) dewPoint else null,
+                humidity = if (humidity.isValidFloat()) humidity else null,
+                humidity20C = if (humidity20C.isValidFloat()) humidity20C else null,
+                // 纯度数据 - 全部解析，无效数据自动转为null
+                sf6PurityV = if (sf6PurityV.isValidFloat()) sf6PurityV else null,
+                sf6PurityW = if (sf6PurityW.isValidFloat()) sf6PurityW else null,
+                cf4VolumeRatio = if (cf4VolumeRatio.isValidFloat()) cf4VolumeRatio else null,
+                cf4MassRatio = if (cf4MassRatio.isValidFloat()) cf4MassRatio else null,
+                n2VolumeRatio = if (n2VolumeRatio.isValidFloat()) n2VolumeRatio else null,
+                n2MassRatio = if (n2MassRatio.isValidFloat()) n2MassRatio else null,
+                airVolumeRatio = if (airVolumeRatio.isValidFloat()) airVolumeRatio else null,
+                airMassRatio = if (airMassRatio.isValidFloat()) airMassRatio else null,
+                sf6Cf4PurityV = if (sf6Cf4PurityV.isValidFloat()) sf6Cf4PurityV else null,
+                sf6Cf4PurityW = if (sf6Cf4PurityW.isValidFloat()) sf6Cf4PurityW else null,
+                sf6N2PurityV = if (sf6N2PurityV.isValidFloat()) sf6N2PurityV else null,
+                sf6N2PurityW = if (sf6N2PurityW.isValidFloat()) sf6N2PurityW else null,
+                // 环境数据 - 全部解析，无效数据自动转为null
+                temperature = if (temperature.isValidFloat()) temperature else null,
+                environmentHumidity = if (environmentHumidity.isValidFloat()) environmentHumidity else null,
+                pressure20C = if (pressure20C.isValidFloat()) pressure20C else null,
+                workType = workType
+            )
+
+        } catch (e: Exception) {
+            println("SF6DetectorParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 检查Float是否为有效数据
+     */
+    private fun Float.isValidFloat(): Boolean {
+        return !this.isNaN() && !this.isInfinite()
+    }
+}
+
 // TODO: 根据需要添加其他仪器类型的测量数据类
 // 例如：
 // - TransformerCharacteristicMeasurementData (互感器特性测试仪系列)
-// - SF6DetectorMeasurementData (SF6检测仪系列)
 // - InsulationResistanceMeasurementData (绝缘电阻测试仪)
 // 等等...
 
