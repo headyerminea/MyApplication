@@ -114,6 +114,14 @@ object MeasurementDataParserFactory {
                 println("MeasurementDataParserFactory: 返回 HvSwitchMechanicalTesterParser")
                 HvSwitchMechanicalTesterParser()
             }
+            InstrumentType.WINDING_DEFORMATION_COMPREHENSIVE_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 WindingDeformationComprehensiveTesterParser")
+                WindingDeformationComprehensiveTesterParser()
+            }
+            InstrumentType.WINDING_DEFORMATION_IMPEDANCE_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 WindingDeformationImpedanceTesterParser")
+                WindingDeformationImpedanceTesterParser()
+            }
             // TODO: 后续根据具体设备类型添加专用解析器
             // ...
             else -> {
@@ -2865,9 +2873,851 @@ class HvSwitchMechanicalTesterParser : MeasurementDataParser {
     }
 }
 
+/**
+ * 绕组综合变形测试仪频率响应测试数据
+ * 根据表D.1定义
+ */
+data class WindingDeformationFrequencyResponseMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.WINDING_DEFORMATION_COMPREHENSIVE_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 测试方法
+    val testMethod: TestMethod,
+
+    // 扫描方式
+    val scanMode: ScanMode,
+
+    // 测试绕组
+    val testWinding: Char,  // H=高压, M=中压, L=低压
+
+    // 分接位置
+    val tapPosition: Int?,  // 0xFF表示无分接
+
+    // 激励端与响应端（三条曲线）
+    val curve1Excitation: Char,  // 激励端：A、B、C、X、Y、Z、O
+    val curve1Response: Char,    // 响应端：A、B、C、X、Y、Z、O
+    val curve2Excitation: Char,
+    val curve2Response: Char,
+    val curve3Excitation: Char,
+    val curve3Response: Char,
+
+    // 频响曲线点数N
+    val frequencyPointCount: Int,
+
+    // 扫描频点序列（单位：Hz）
+    val frequencySequence: List<Float>?,
+
+    // 扫频幅值曲线（单位：dB）
+    val amplitudeCurve1: List<Float>?,
+    val amplitudeCurve2: List<Float>?,
+    val amplitudeCurve3: List<Float>?,
+
+    // 低频段相关系数
+    val lowFreqCorrelation12: Float,
+    val lowFreqCorrelation12Deformation: DeformationLevel?,
+    val lowFreqCorrelation13: Float,
+    val lowFreqCorrelation13Deformation: DeformationLevel?,
+    val lowFreqCorrelation23: Float,
+    val lowFreqCorrelation23Deformation: DeformationLevel?,
+
+    // 中频段相关系数
+    val midFreqCorrelation12: Float,
+    val midFreqCorrelation12Deformation: DeformationLevel?,
+    val midFreqCorrelation13: Float,
+    val midFreqCorrelation13Deformation: DeformationLevel?,
+    val midFreqCorrelation23: Float,
+    val midFreqCorrelation23Deformation: DeformationLevel?,
+
+    // 高频段相关系数
+    val highFreqCorrelation12: Float,
+    val highFreqCorrelation12Deformation: DeformationLevel?,
+    val highFreqCorrelation13: Float,
+    val highFreqCorrelation13Deformation: DeformationLevel?,
+    val highFreqCorrelation23: Float,
+    val highFreqCorrelation23Deformation: DeformationLevel?,
+
+    // 全频段相关系数
+    val fullFreqCorrelation12: Float,
+    val fullFreqCorrelation12Deformation: DeformationLevel?,
+    val fullFreqCorrelation13: Float,
+    val fullFreqCorrelation13Deformation: DeformationLevel?,
+    val fullFreqCorrelation23: Float,
+    val fullFreqCorrelation23Deformation: DeformationLevel?
+) : MeasurementData() {
+
+    /**
+     * 测试方法枚举
+     */
+    enum class TestMethod(val code: Int, val displayName: String) {
+        FREQUENCY_RESPONSE(0x00, "频率响应法"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): TestMethod {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 扫描方式枚举
+     */
+    enum class ScanMode(val code: Int, val displayName: String) {
+        LINEAR(0x01, "线性扫描"),
+        LOGARITHMIC(0x02, "对数扫描"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): ScanMode {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 变形程度枚举
+     */
+    enum class DeformationLevel(val code: Int, val displayName: String) {
+        NORMAL(0x00, "正常"),
+        SLIGHT(0x01, "轻度变形"),
+        OBVIOUS(0x02, "明显变形"),
+        SEVERE(0x03, "严重变形"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): DeformationLevel {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 绕组综合变形测试仪频率响应测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("测试方法: ${testMethod.displayName}")
+            appendLine("扫描方式: ${scanMode.displayName}")
+            appendLine("测试绕组: $testWinding")
+            tapPosition?.let {
+                if (it != 0xFF) appendLine("分接位置: $it")
+                else appendLine("分接位置: 无分接")
+            }
+            appendLine()
+
+            appendLine("激励端与响应端:")
+            appendLine("  曲线1: $curve1Excitation → $curve1Response")
+            appendLine("  曲线2: $curve2Excitation → $curve2Response")
+            appendLine("  曲线3: $curve3Excitation → $curve3Response")
+            appendLine()
+
+            appendLine("频响曲线点数: $frequencyPointCount")
+
+            // 输出所有频率点和幅值数据
+            if (frequencyPointCount > 0 && frequencySequence != null &&
+                amplitudeCurve1 != null && amplitudeCurve2 != null && amplitudeCurve3 != null) {
+
+                appendLine()
+                appendLine("扫描频点序列和幅值曲线数据:")
+                appendLine("序号\t频率(Hz)\t\t幅值1(dB)\t\t幅值2(dB)\t\t幅值3(dB)")
+
+                for (i in 0 until frequencyPointCount) {
+                    val freq = frequencySequence.getOrNull(i)
+                    val amp1 = amplitudeCurve1.getOrNull(i)
+                    val amp2 = amplitudeCurve2.getOrNull(i)
+                    val amp3 = amplitudeCurve3.getOrNull(i)
+
+                    appendLine("${i + 1}\t${freq ?: "N/A"}\t\t${amp1 ?: "N/A"}\t\t${amp2 ?: "N/A"}\t\t${amp3 ?: "N/A"}")
+                }
+            } else if (frequencyPointCount == 0) {
+                appendLine("无频响曲线数据")
+            }
+            appendLine()
+
+            // 低频段相关系数
+            appendLine("低频段相关系数:")
+            appendLine("  曲线1&2: $lowFreqCorrelation12 ${lowFreqCorrelation12Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine("  曲线1&3: $lowFreqCorrelation13 ${lowFreqCorrelation13Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine("  曲线2&3: $lowFreqCorrelation23 ${lowFreqCorrelation23Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine()
+
+            // 中频段相关系数
+            appendLine("中频段相关系数:")
+            appendLine("  曲线1&2: $midFreqCorrelation12 ${midFreqCorrelation12Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine("  曲线1&3: $midFreqCorrelation13 ${midFreqCorrelation13Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine("  曲线2&3: $midFreqCorrelation23 ${midFreqCorrelation23Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine()
+
+            // 高频段相关系数
+            appendLine("高频段相关系数:")
+            appendLine("  曲线1&2: $highFreqCorrelation12 ${highFreqCorrelation12Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine("  曲线1&3: $highFreqCorrelation13 ${highFreqCorrelation13Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine("  曲线2&3: $highFreqCorrelation23 ${highFreqCorrelation23Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine()
+
+            // 全频段相关系数
+            appendLine("全频段相关系数:")
+            appendLine("  曲线1&2: $fullFreqCorrelation12 ${fullFreqCorrelation12Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine("  曲线1&3: $fullFreqCorrelation13 ${fullFreqCorrelation13Deformation?.let { "(${it.displayName})" } ?: ""}")
+            appendLine("  曲线2&3: $fullFreqCorrelation23 ${fullFreqCorrelation23Deformation?.let { "(${it.displayName})" } ?: ""}")
+        }
+    }
+}
+
+/**
+ * 绕组综合变形测试仪解析器
+ * 根据表D.1（频率响应法）实现
+ */
+class WindingDeformationComprehensiveTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("WindingDeformationComprehensiveTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 基本数据
+            if (data.size < 21) {
+                println("WindingDeformationComprehensiveTesterParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("WindingDeformationComprehensiveTesterParser: 测试时间=$testTime")
+
+            // [7:7] 测试方法 1字节
+            val testMethodCode = buffer.get().toInt() and 0xFF
+            val testMethod = WindingDeformationFrequencyResponseMeasurementData.TestMethod.fromCode(testMethodCode)
+            println("WindingDeformationComprehensiveTesterParser: 测试方法代码=0x${testMethodCode.toString(16)}, 方法=$testMethod")
+
+            // [8:8] 扫描方式 1字节
+            val scanModeCode = buffer.get().toInt() and 0xFF
+            val scanMode = WindingDeformationFrequencyResponseMeasurementData.ScanMode.fromCode(scanModeCode)
+            println("WindingDeformationComprehensiveTesterParser: 扫描方式代码=0x${scanModeCode.toString(16)}, 方式=$scanMode")
+
+            // [9:9] 测试绕组 1字节 char
+            val testWinding = buffer.get().toInt().toChar()
+            println("WindingDeformationComprehensiveTesterParser: 测试绕组=$testWinding")
+
+            // [10:10] 分接位置 1字节
+            val tapPositionByte = buffer.get().toInt() and 0xFF
+            val tapPosition = if (tapPositionByte == 0xFF) null else tapPositionByte
+            println("WindingDeformationComprehensiveTesterParser: 分接位置=$tapPosition")
+
+            // [11:12] 激励端与响应端（曲线1）2字节
+            val curve1Excitation = buffer.get().toInt().toChar()
+            val curve1Response = buffer.get().toInt().toChar()
+            println("WindingDeformationComprehensiveTesterParser: 曲线1: $curve1Excitation → $curve1Response")
+
+            // [13:14] 激励端与响应端（曲线2）2字节
+            val curve2Excitation = buffer.get().toInt().toChar()
+            val curve2Response = buffer.get().toInt().toChar()
+            println("WindingDeformationComprehensiveTesterParser: 曲线2: $curve2Excitation → $curve2Response")
+
+            // [15:16] 激励端与响应端（曲线3）2字节
+            val curve3Excitation = buffer.get().toInt().toChar()
+            val curve3Response = buffer.get().toInt().toChar()
+            println("WindingDeformationComprehensiveTesterParser: 曲线3: $curve3Excitation → $curve3Response")
+
+            // [17:20] 频响曲线点数N 4字节 float
+            val frequencyPointCount = buffer.float.toInt()
+            println("WindingDeformationComprehensiveTesterParser: 频响曲线点数=$frequencyPointCount")
+
+            // 解析频率序列和幅值曲线（如果N>0）
+            var frequencySequence: List<Float>? = null
+            var amplitudeCurve1: List<Float>? = null
+            var amplitudeCurve2: List<Float>? = null
+            var amplitudeCurve3: List<Float>? = null
+
+            if (frequencyPointCount > 0) {
+                // [21:20+4*N] 扫描频点序列 4*N字节
+                frequencySequence = if (buffer.position() + 4 * frequencyPointCount <= data.size) {
+                    List(frequencyPointCount) { buffer.float }
+                } else {
+                    println("WindingDeformationComprehensiveTesterParser: 频率序列数据不足")
+                    null
+                }
+
+                // [21+4*N:20+8*N] 扫频幅值曲线1 4*N字节
+                amplitudeCurve1 = if (buffer.position() + 4 * frequencyPointCount <= data.size) {
+                    List(frequencyPointCount) { buffer.float }
+                } else {
+                    println("WindingDeformationComprehensiveTesterParser: 幅值曲线1数据不足")
+                    null
+                }
+
+                // [21+8*N:20+12*N] 扫频幅值曲线2 4*N字节
+                amplitudeCurve2 = if (buffer.position() + 4 * frequencyPointCount <= data.size) {
+                    List(frequencyPointCount) { buffer.float }
+                } else {
+                    println("WindingDeformationComprehensiveTesterParser: 幅值曲线2数据不足")
+                    null
+                }
+
+                // [21+12*N:20+16*N] 扫频幅值曲线3 4*N字节
+                amplitudeCurve3 = if (buffer.position() + 4 * frequencyPointCount <= data.size) {
+                    List(frequencyPointCount) { buffer.float }
+                } else {
+                    println("WindingDeformationComprehensiveTesterParser: 幅值曲线3数据不足")
+                    null
+                }
+            }
+
+            // 计算相关系数数据的起始位置
+            val correlationBaseOffset = 21 + 16 * frequencyPointCount
+
+            // 检查是否有足够的数据读取相关系数
+            if (correlationBaseOffset + 80 > data.size) {
+                println("WindingDeformationComprehensiveTesterParser: 相关系数数据不足")
+                return null
+            }
+
+            buffer.position(correlationBaseOffset)
+
+            // [21+16*N:24+16*N] 低频段相关系数（1&2）4字节 float
+            val lowFreqCorrelation12 = buffer.float
+            // [25+16*N:25+16*N] 低频段相关系数（1&2）变形程度 1字节
+            val lowFreqCorrelation12Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [26+16*N:29+16*N] 低频段相关系数（1&3）4字节 float
+            val lowFreqCorrelation13 = buffer.float
+            // [30+16*N:30+16*N] 低频段相关系数（1&3）变形程度 1字节
+            val lowFreqCorrelation13Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [31+16*N:34+16*N] 低频段相关系数（2&3）4字节 float
+            val lowFreqCorrelation23 = buffer.float
+            // [35+16*N:35+16*N] 低频段相关系数（2&3）变形程度 1字节
+            val lowFreqCorrelation23Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [36+16*N:39+16*N] 中频段相关系数（1&2）4字节 float
+            val midFreqCorrelation12 = buffer.float
+            // [40+16*N:40+16*N] 中频段相关系数（1&2）变形程度 1字节
+            val midFreqCorrelation12Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [41+16*N:44+16*N] 中频段相关系数（1&3）4字节 float
+            val midFreqCorrelation13 = buffer.float
+            // [45+16*N:45+16*N] 中频段相关系数（1&3）变形程度 1字节
+            val midFreqCorrelation13Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [46+16*N:49+16*N] 中频段相关系数（2&3）4字节 float
+            val midFreqCorrelation23 = buffer.float
+            // [50+16*N:50+16*N] 中频段相关系数（2&3）变形程度 1字节
+            val midFreqCorrelation23Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [51+16*N:54+16*N] 高频段相关系数（1&2）4字节 float
+            val highFreqCorrelation12 = buffer.float
+            // [55+16*N:55+16*N] 高频段相关系数（1&2）变形程度 1字节
+            val highFreqCorrelation12Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [56+16*N:59+16*N] 高频段相关系数（1&3）4字节 float
+            val highFreqCorrelation13 = buffer.float
+            // [60+16*N:60+16*N] 高频段相关系数（1&3）变形程度 1字节
+            val highFreqCorrelation13Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [61+16*N:64+16*N] 高频段相关系数（2&3）4字节 float
+            val highFreqCorrelation23 = buffer.float
+            // [65+16*N:65+16*N] 高频段相关系数（2&3）变形程度 1字节
+            val highFreqCorrelation23Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [66+16*N:69+16*N] 全频段相关系数（1&2）4字节 float
+            val fullFreqCorrelation12 = buffer.float
+            // [70+16*N:70+16*N] 全频段相关系数（1&2）变形程度 1字节
+            val fullFreqCorrelation12Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [71+16*N:74+16*N] 全频段相关系数（1&3）4字节 float
+            val fullFreqCorrelation13 = buffer.float
+            // [75+16*N:75+16*N] 全频段相关系数（1&3）变形程度 1字节
+            val fullFreqCorrelation13Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [76+16*N:79+16*N] 全频段相关系数（2&3）4字节 float
+            val fullFreqCorrelation23 = buffer.float
+            // [80+16*N:80+16*N] 全频段相关系数（2&3）变形程度 1字节
+            val fullFreqCorrelation23Deformation = WindingDeformationFrequencyResponseMeasurementData.DeformationLevel.fromCode(
+                buffer.get().toInt() and 0xFF
+            )
+
+            // [81+16*N:112+16*N] 预留 32字节（忽略）
+
+            println("WindingDeformationComprehensiveTesterParser: 解析成功")
+            return WindingDeformationFrequencyResponseMeasurementData(
+                instrumentType = InstrumentType.WINDING_DEFORMATION_COMPREHENSIVE_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                testMethod = testMethod,
+                scanMode = scanMode,
+                testWinding = testWinding,
+                tapPosition = tapPosition,
+                curve1Excitation = curve1Excitation,
+                curve1Response = curve1Response,
+                curve2Excitation = curve2Excitation,
+                curve2Response = curve2Response,
+                curve3Excitation = curve3Excitation,
+                curve3Response = curve3Response,
+                frequencyPointCount = frequencyPointCount,
+                frequencySequence = frequencySequence,
+                amplitudeCurve1 = amplitudeCurve1,
+                amplitudeCurve2 = amplitudeCurve2,
+                amplitudeCurve3 = amplitudeCurve3,
+                lowFreqCorrelation12 = lowFreqCorrelation12,
+                lowFreqCorrelation12Deformation = lowFreqCorrelation12Deformation,
+                lowFreqCorrelation13 = lowFreqCorrelation13,
+                lowFreqCorrelation13Deformation = lowFreqCorrelation13Deformation,
+                lowFreqCorrelation23 = lowFreqCorrelation23,
+                lowFreqCorrelation23Deformation = lowFreqCorrelation23Deformation,
+                midFreqCorrelation12 = midFreqCorrelation12,
+                midFreqCorrelation12Deformation = midFreqCorrelation12Deformation,
+                midFreqCorrelation13 = midFreqCorrelation13,
+                midFreqCorrelation13Deformation = midFreqCorrelation13Deformation,
+                midFreqCorrelation23 = midFreqCorrelation23,
+                midFreqCorrelation23Deformation = midFreqCorrelation23Deformation,
+                highFreqCorrelation12 = highFreqCorrelation12,
+                highFreqCorrelation12Deformation = highFreqCorrelation12Deformation,
+                highFreqCorrelation13 = highFreqCorrelation13,
+                highFreqCorrelation13Deformation = highFreqCorrelation13Deformation,
+                highFreqCorrelation23 = highFreqCorrelation23,
+                highFreqCorrelation23Deformation = highFreqCorrelation23Deformation,
+                fullFreqCorrelation12 = fullFreqCorrelation12,
+                fullFreqCorrelation12Deformation = fullFreqCorrelation12Deformation,
+                fullFreqCorrelation13 = fullFreqCorrelation13,
+                fullFreqCorrelation13Deformation = fullFreqCorrelation13Deformation,
+                fullFreqCorrelation23 = fullFreqCorrelation23,
+                fullFreqCorrelation23Deformation = fullFreqCorrelation23Deformation
+            )
+
+        } catch (e: Exception) {
+            println("WindingDeformationComprehensiveTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * 绕组变形阻抗测试仪测量数据
+ * 根据表D.2定义
+ */
+data class WindingDeformationImpedanceMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.WINDING_DEFORMATION_IMPEDANCE_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 测试方法
+    val testMethod: TestMethod,
+
+    // 测试方式
+    val testMode: TestMode,
+
+    // 加压绕组
+    val voltageWinding: Char,  // H=高压, M=中压, L=低压
+
+    // 短接绕组
+    val shortCircuitWinding: Char,  // H=高压, M=中压, L=低压
+
+    // 加压绕组分接位置
+    val tapPosition: Int?,  // 0xFF表示无分接
+
+    // 频率（Hz）
+    val frequency: Float?,
+
+    // A相数据
+    val phaseA: PhaseData?,
+
+    // B相数据
+    val phaseB: PhaseData?,
+
+    // C相数据
+    val phaseC: PhaseData?,
+
+    // 三相数据（三相测试时必备）
+    val threePhaseShortCircuitLoss: Float?,  // 三相短路损耗（W）
+    val threePhaseImpedanceVoltagePercent: Float?,  // 三相阻抗电压%
+    val threePhaseShortCircuitImpedance: Float?,  // 三相短路阻抗（Ω）
+
+    // 各相短路损耗（W）
+    val phaseAShortCircuitLoss: Float?,
+    val phaseBShortCircuitLoss: Float?,
+    val phaseCShortCircuitLoss: Float?
+) : MeasurementData() {
+
+    /**
+     * 单相数据
+     */
+    data class PhaseData(
+        val voltage: Float?,  // 电压有效值（V）
+        val current: Float?,  // 电流有效值（A）
+        val power: Float?,  // 有功功率（W）
+        val reactance: Float?,  // 短路电抗（Ω）
+        val impedance: Float?,  // 短路阻抗（Ω）
+        val phase: Float?,  // 电流相位（°）
+        val impedancePercent: Float?  // 短路阻抗百分比
+    )
+
+    /**
+     * 测试方法枚举
+     */
+    enum class TestMethod(val code: Int, val displayName: String) {
+        IMPEDANCE_TEST(0x01, "阻抗测试法"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): TestMethod {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 测试方式枚举
+     */
+    enum class TestMode(val code: Int, val displayName: String) {
+        SINGLE_PHASE(0x01, "单相测试"),
+        THREE_PHASE(0x02, "三相测试"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): TestMode {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 绕组变形阻抗测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("测试方法: ${testMethod.displayName}")
+            appendLine("测试方式: ${testMode.displayName}")
+            appendLine("加压绕组: $voltageWinding")
+            appendLine("短接绕组: $shortCircuitWinding")
+            tapPosition?.let {
+                if (it != 0xFF) appendLine("加压绕组分接位置: $it")
+                else appendLine("加压绕组分接位置: 无分接")
+            }
+            frequency?.let { appendLine("频率: $it Hz") }
+            appendLine()
+
+            // A相数据
+            phaseA?.let { phase ->
+                appendLine("A相:")
+                phase.voltage?.let { appendLine("  电压: $it V") }
+                phase.current?.let { appendLine("  电流: $it A") }
+                phase.power?.let { appendLine("  功率: $it W") }
+                phase.reactance?.let { appendLine("  电抗: $it Ω") }
+                phase.impedance?.let { appendLine("  阻抗: $it Ω") }
+                phase.phase?.let { appendLine("  相位: $it °") }
+                phase.impedancePercent?.let { appendLine("  短路阻抗百分比: ${it * 100} %") }
+                phaseAShortCircuitLoss?.let { appendLine("  短路损耗: $it W") }
+                appendLine()
+            }
+
+            // B相数据
+            phaseB?.let { phase ->
+                appendLine("B相:")
+                phase.voltage?.let { appendLine("  电压: $it V") }
+                phase.current?.let { appendLine("  电流: $it A") }
+                phase.power?.let { appendLine("  功率: $it W") }
+                phase.reactance?.let { appendLine("  电抗: $it Ω") }
+                phase.impedance?.let { appendLine("  阻抗: $it Ω") }
+                phase.phase?.let { appendLine("  相位: $it °") }
+                phase.impedancePercent?.let { appendLine("  短路阻抗百分比: ${it * 100} %") }
+                phaseBShortCircuitLoss?.let { appendLine("  短路损耗: $it W") }
+                appendLine()
+            }
+
+            // C相数据
+            phaseC?.let { phase ->
+                appendLine("C相:")
+                phase.voltage?.let { appendLine("  电压: $it V") }
+                phase.current?.let { appendLine("  电流: $it A") }
+                phase.power?.let { appendLine("  功率: $it W") }
+                phase.reactance?.let { appendLine("  电抗: $it Ω") }
+                phase.impedance?.let { appendLine("  阻抗: $it Ω") }
+                phase.phase?.let { appendLine("  相位: $it °") }
+                phase.impedancePercent?.let { appendLine("  短路阻抗百分比: ${it * 100} %") }
+                phaseCShortCircuitLoss?.let { appendLine("  短路损耗: $it W") }
+                appendLine()
+            }
+
+            // 三相数据
+            if (testMode == TestMode.THREE_PHASE) {
+                appendLine("三相数据:")
+                threePhaseShortCircuitLoss?.let { appendLine("  三相短路损耗: $it W") }
+                threePhaseImpedanceVoltagePercent?.let { appendLine("  三相阻抗电压: ${it * 100} %") }
+                threePhaseShortCircuitImpedance?.let { appendLine("  三相短路阻抗: $it Ω") }
+            }
+        }
+    }
+}
+
+/**
+ * 绕组变形阻抗测试仪解析器
+ * 根据表D.2实现
+ */
+class WindingDeformationImpedanceTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("WindingDeformationImpedanceTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：7字节时间 + 基本数据
+            if (data.size < 16) {
+                println("WindingDeformationImpedanceTesterParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("WindingDeformationImpedanceTesterParser: 测试时间=$testTime")
+
+            // [7:7] 测试方法 1字节
+            val testMethodCode = buffer.get().toInt() and 0xFF
+            val testMethod = WindingDeformationImpedanceMeasurementData.TestMethod.fromCode(testMethodCode)
+            println("WindingDeformationImpedanceTesterParser: 测试方法代码=0x${testMethodCode.toString(16)}, 方法=$testMethod")
+
+            // [8:8] 测试方式 1字节
+            val testModeCode = buffer.get().toInt() and 0xFF
+            val testMode = WindingDeformationImpedanceMeasurementData.TestMode.fromCode(testModeCode)
+            println("WindingDeformationImpedanceTesterParser: 测试方式代码=0x${testModeCode.toString(16)}, 方式=$testMode")
+
+            // [9:9] 加压绕组 1字节 char
+            val voltageWinding = buffer.get().toInt().toChar()
+            println("WindingDeformationImpedanceTesterParser: 加压绕组=$voltageWinding")
+
+            // [10:10] 短接绕组 1字节 char
+            val shortCircuitWinding = buffer.get().toInt().toChar()
+            println("WindingDeformationImpedanceTesterParser: 短接绕组=$shortCircuitWinding")
+
+            // [11:11] 加压绕组分接位置 1字节
+            val tapPositionByte = buffer.get().toInt() and 0xFF
+            val tapPosition = if (tapPositionByte == 0xFF) null else tapPositionByte
+            println("WindingDeformationImpedanceTesterParser: 加压绕组分接位置=$tapPosition")
+
+            // [12:15] 频率 4字节 float
+            val frequency = if (buffer.position() + 4 <= data.size) {
+                val freq = buffer.float
+                if (freq.isNaN() || freq.isInfinite()) null else freq
+            } else null
+            println("WindingDeformationImpedanceTesterParser: 频率=$frequency Hz")
+
+            // 解析A相数据 [16:43] 28字节
+            val phaseA = parsePhaseData(buffer, "A")
+
+            // 解析B相数据 [44:71] 28字节
+            val phaseB = parsePhaseData(buffer, "B")
+
+            // 解析C相数据 [72:99] 28字节
+            val phaseC = parsePhaseData(buffer, "C")
+
+            // 至少需要一相数据
+            if (phaseA == null && phaseB == null && phaseC == null) {
+                println("WindingDeformationImpedanceTesterParser: 没有找到有效的相数据")
+                return null
+            }
+
+            // [100:103] 三相短路损耗 4字节 float（三相测试时必备）
+            val threePhaseShortCircuitLoss = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [104:107] 三相阻抗电压% 4字节 float（三相测试时必备）
+            val threePhaseImpedanceVoltagePercent = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [108:111] 三相短路阻抗 4字节 float（三相测试时必备）
+            val threePhaseShortCircuitImpedance = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [112:115] A相短路损耗 4字节 float
+            val phaseAShortCircuitLoss = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [116:119] B相短路损耗 4字节 float
+            val phaseBShortCircuitLoss = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [120:123] C相短路损耗 4字节 float
+            val phaseCShortCircuitLoss = if (buffer.position() + 4 <= data.size) {
+                val value = buffer.float
+                if (value.isNaN() || value.isInfinite()) null else value
+            } else null
+
+            // [124:143] 预留 20字节（忽略）
+
+            println("WindingDeformationImpedanceTesterParser: 解析成功")
+            return WindingDeformationImpedanceMeasurementData(
+                instrumentType = InstrumentType.WINDING_DEFORMATION_IMPEDANCE_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                testMethod = testMethod,
+                testMode = testMode,
+                voltageWinding = voltageWinding,
+                shortCircuitWinding = shortCircuitWinding,
+                tapPosition = tapPosition,
+                frequency = frequency,
+                phaseA = phaseA,
+                phaseB = phaseB,
+                phaseC = phaseC,
+                threePhaseShortCircuitLoss = threePhaseShortCircuitLoss,
+                threePhaseImpedanceVoltagePercent = threePhaseImpedanceVoltagePercent,
+                threePhaseShortCircuitImpedance = threePhaseShortCircuitImpedance,
+                phaseAShortCircuitLoss = phaseAShortCircuitLoss,
+                phaseBShortCircuitLoss = phaseBShortCircuitLoss,
+                phaseCShortCircuitLoss = phaseCShortCircuitLoss
+            )
+
+        } catch (e: Exception) {
+            println("WindingDeformationImpedanceTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析单相数据
+     * 每相占28字节
+     */
+    private fun parsePhaseData(buffer: ByteBuffer, phaseName: String): WindingDeformationImpedanceMeasurementData.PhaseData? {
+        val startPosition = buffer.position()
+
+        // 检查是否有足够的数据
+        if (startPosition + 28 > buffer.capacity()) {
+            println("WindingDeformationImpedanceTesterParser: ${phaseName}相数据不足")
+            return null
+        }
+
+        // [0:3] 电压 4字节 float
+        val voltage = buffer.float
+        // [4:7] 电流 4字节 float
+        val current = buffer.float
+        // [8:11] 功率 4字节 float
+        val power = buffer.float
+        // [12:15] 电抗 4字节 float
+        val reactance = buffer.float
+        // [16:19] 阻抗 4字节 float
+        val impedance = buffer.float
+        // [20:23] 相位 4字节 float
+        val phase = buffer.float
+        // [24:27] 短路阻抗百分比 4字节 float
+        val impedancePercent = buffer.float
+
+        // 检查是否为有效数据
+        val hasValidData = !voltage.isNaN() || !current.isNaN() || !power.isNaN() ||
+                           !reactance.isNaN() || !impedance.isNaN() || !phase.isNaN() ||
+                           !impedancePercent.isNaN()
+
+        if (!hasValidData) {
+            println("WindingDeformationImpedanceTesterParser: ${phaseName}相无有效数据")
+            return null
+        }
+
+        println("WindingDeformationImpedanceTesterParser: ${phaseName}相 - 电压=$voltage V, 电流=$current A, 功率=$power W")
+
+        return WindingDeformationImpedanceMeasurementData.PhaseData(
+            voltage = if (voltage.isNaN() || voltage.isInfinite()) null else voltage,
+            current = if (current.isNaN() || current.isInfinite()) null else current,
+            power = if (power.isNaN() || power.isInfinite()) null else power,
+            reactance = if (reactance.isNaN() || reactance.isInfinite()) null else reactance,
+            impedance = if (impedance.isNaN() || impedance.isInfinite()) null else impedance,
+            phase = if (phase.isNaN() || phase.isInfinite()) null else phase,
+            impedancePercent = if (impedancePercent.isNaN() || impedancePercent.isInfinite()) null else impedancePercent
+        )
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
 // TODO: 根据需要添加其他仪器类型的测量数据类
 // 例如：
-// - WindingDeformationMeasurementData (绕组变形测试仪系列)
 // - TransformerCharacteristicMeasurementData (互感器特性测试仪系列)
 // - SF6DetectorMeasurementData (SF6检测仪系列)
 // - InsulationResistanceMeasurementData (绝缘电阻测试仪)
