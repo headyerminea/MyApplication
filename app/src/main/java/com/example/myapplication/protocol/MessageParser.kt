@@ -17,11 +17,13 @@ object MessageParser {
      * @return 解析后的ProtocolMessage对象，解析失败返回null
      */
     fun parseMessage(bytes: ByteArray): ProtocolMessage? {
-        println("MessageParser: 开始解析报文，长度=${bytes.size}")
-        println("MessageParser: 报文前20字节=${bytes.take(20).joinToString(" ") { "%02X".format(it) }}")
+        println("MessageParser: ========== 开始解析报文 ==========")
+        println("MessageParser: 报文长度=${bytes.size}字节")
+        println("MessageParser: 完整报文(HEX): ${bytes.joinToString(" ") { "%02X".format(it) }}")
 
         if (bytes.size < ProtocolMessage.MIN_MESSAGE_SIZE) {
-            println("MessageParser: 报文长度不足，最小需要${ProtocolMessage.MIN_MESSAGE_SIZE}字节")
+            println("MessageParser: [错误] 报文长度不足，最小需要${ProtocolMessage.MIN_MESSAGE_SIZE}字节")
+            println("MessageParser: ====================================")
             return null
         }
 
@@ -32,36 +34,30 @@ object MessageParser {
         val header = ByteArray(3)
         buffer.get(header)
         if (!header.contentEquals(ProtocolMessage.HEADER_BYTES)) {
-            println("MessageParser: 报文头不匹配，期望BEG，实际=${header.joinToString("") { it.toInt().toChar().toString() }}")
+            println("MessageParser: [错误] 报文头不匹配")
+            println("MessageParser:   期望: BEG (0x42 0x45 0x47)")
+            println("MessageParser:   实际: ${header.joinToString(" ") { "0x%02X".format(it) }} (${header.joinToString("") { it.toInt().toChar().toString() }})")
+            println("MessageParser: ====================================")
             return null
         }
 
         // 2. 报文长度
         val messageLength = buffer.int
         println("MessageParser: 报文长度字段=$messageLength, 实际接收=${bytes.size}")
-        // 不校验长度，只要CRC通过即可
-        // if (messageLength != bytes.size) {
-        //     println("MessageParser: 报文长度不匹配")
-        //     return null
-        // }
 
         // 3. 命令字
         val commandCode = buffer.short.toInt() and 0xFFFF
-        println("MessageParser: 命令字=0x${commandCode.toString(16)}")
+        println("MessageParser: 命令字=0x${commandCode.toString(16).uppercase()}")
         val commandType = CommandType.fromCode(commandCode)
         if (commandType == null) {
-            println("MessageParser: 未知的命令字")
+            println("MessageParser: [错误] 未知的命令字: 0x${commandCode.toString(16).uppercase()}")
+            println("MessageParser: ====================================")
             return null
         }
 
         // 4. 数据区长度
         val dataLength = buffer.int
-        println("MessageParser: 数据区长度=$dataLength")
-        // 不校验数据区长度，只要CRC通过即可
-        // if (dataLength < 0 || dataLength > bytes.size - ProtocolMessage.MIN_MESSAGE_SIZE) {
-        //     println("MessageParser: 数据区长度无效")
-        //     return null
-        // }
+        println("MessageParser: 数据区长度=${dataLength}字节")
 
         // 5. 数据区
         val data = ByteArray(dataLength)
@@ -71,22 +67,26 @@ object MessageParser {
 
         // 6. 校验码 (2字节，小端序)
         val receivedCrc = (buffer.get().toInt() and 0xFF) or ((buffer.get().toInt() and 0xFF) shl 8)
-        println("MessageParser: 接收到的CRC=0x${receivedCrc.toString(16)}")
+        println("MessageParser: 接收到的CRC=0x${receivedCrc.toString(16).uppercase()}")
 
         // 验证CRC
         val dataForCrc = bytes.copyOfRange(0, bytes.size - ProtocolMessage.CRC_SIZE)
         val calculatedCrc = CRC16.calculate(dataForCrc)
-        println("MessageParser: 计算的CRC=0x${calculatedCrc.toString(16)}")
+        println("MessageParser: 计算的CRC=0x${calculatedCrc.toString(16).uppercase()}")
 
         if (receivedCrc != calculatedCrc) {
-            println("MessageParser: CRC校验失败！")
-            println("MessageParser: 用于CRC计算的数据长度=${dataForCrc.size}")
-            println("MessageParser: 用于CRC计算的数据前50字节=${dataForCrc.take(50).joinToString(" ") { "%02X".format(it) }}")
-            println("MessageParser: 用于CRC计算的数据后10字节=${dataForCrc.takeLast(10).joinToString(" ") { "%02X".format(it) }}")
+            println("MessageParser: ========== CRC校验失败 ==========")
+            println("MessageParser: 接收到的CRC=0x${receivedCrc.toString(16).uppercase()}")
+            println("MessageParser: 计算的CRC=0x${calculatedCrc.toString(16).uppercase()}")
+            println("MessageParser: 完整报文长度=${bytes.size}字节")
+            println("MessageParser: 完整报文(HEX): ${bytes.joinToString(" ") { "%02X".format(it) }}")
+            println("MessageParser: ====================================")
             return null
         }
 
-        println("MessageParser: CRC校验通过，解析成功")
+        println("MessageParser: [成功] CRC校验通过")
+        println("MessageParser: 解析成功 - 命令字=${commandType.name}, 数据长度=${dataLength}字节")
+        println("MessageParser: ====================================")
         return ProtocolMessage(
             header = header,
             messageLength = messageLength,
@@ -220,18 +220,23 @@ object MessageParser {
      * @return 如果有完整报文返回报文长度，否则返回-1
      */
     fun hasCompleteMessage(buffer: ByteArray): Int {
-        println("MessageParser.hasCompleteMessage: 缓冲区大小=${buffer.size}")
+        println("MessageParser.hasCompleteMessage: ========== 检查完整报文 ==========")
+        println("MessageParser.hasCompleteMessage: 缓冲区大小=${buffer.size}字节")
+        println("MessageParser.hasCompleteMessage: 缓冲区(HEX): ${buffer.joinToString(" ") { "%02X".format(it) }}")
 
         if (buffer.size < ProtocolMessage.MIN_MESSAGE_SIZE) {
-            println("MessageParser.hasCompleteMessage: 缓冲区太小，返回-1")
+            println("MessageParser.hasCompleteMessage: [不完整] 缓冲区太小，最小需要${ProtocolMessage.MIN_MESSAGE_SIZE}字节")
+            println("MessageParser.hasCompleteMessage: ====================================")
             return -1
         }
 
         // 检查报文头
         val header = buffer.sliceArray(0..2)
-        println("MessageParser.hasCompleteMessage: 报文头=${header.joinToString("") { it.toInt().toChar().toString() }}")
         if (!header.contentEquals(ProtocolMessage.HEADER_BYTES)) {
-            println("MessageParser.hasCompleteMessage: 报文头不匹配，返回-1")
+            println("MessageParser.hasCompleteMessage: [错误] 报文头不匹配")
+            println("MessageParser.hasCompleteMessage:   期望: BEG (0x42 0x45 0x47)")
+            println("MessageParser.hasCompleteMessage:   实际: ${header.joinToString(" ") { "0x%02X".format(it) }}")
+            println("MessageParser.hasCompleteMessage: ====================================")
             return -1
         }
 
@@ -243,8 +248,14 @@ object MessageParser {
         println("MessageParser.hasCompleteMessage: 报文长度字段=$messageLength, 缓冲区大小=${buffer.size}")
 
         // 检查是否接收完整
-        val result = if (buffer.size >= messageLength) messageLength else -1
-        println("MessageParser.hasCompleteMessage: 返回=$result")
+        val result = if (buffer.size >= messageLength) {
+            println("MessageParser.hasCompleteMessage: [完整] 找到完整报文，长度=${messageLength}字节")
+            messageLength
+        } else {
+            println("MessageParser.hasCompleteMessage: [不完整] 等待更多数据，还需${messageLength - buffer.size}字节")
+            -1
+        }
+        println("MessageParser.hasCompleteMessage: ====================================")
         return result
     }
 }

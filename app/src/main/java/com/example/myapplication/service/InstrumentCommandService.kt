@@ -1,7 +1,9 @@
 package com.example.myapplication.service
 
+import android.util.Log
 import com.example.myapplication.bluetooth.BluetoothManager
 import com.example.myapplication.model.*
+import com.example.myapplication.parser.MeasurementDataParserFactory
 import com.example.myapplication.protocol.MessageBuilder
 import com.example.myapplication.protocol.MessageParser
 import com.example.myapplication.util.RawDataLogger
@@ -17,7 +19,10 @@ class InstrumentCommandService(
     private val bluetoothManager: BluetoothManager,
     private val rawDataLogger: RawDataLogger? = null
 ) {
-    
+    companion object {
+        private const val TAG = "InstrumentCommandService"
+    }
+
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     
     // 等待响应的Job
@@ -240,13 +245,174 @@ class InstrumentCommandService(
      */
     private fun handleReceivedData(data: ByteArray) {
         scope.launch {
+            // 记录原始接收数据（已在BluetoothManager中记录）
+
             // 解析报文
             val message = MessageParser.parseMessage(data)
-            
+
             if (message != null) {
+                // 解析成功，记录详细信息
+                val parseResult = buildString {
+                    appendLine("命令字: ${message.commandType.name} (0x${message.commandType.code.toString(16).uppercase()})")
+                    appendLine("数据区长度: ${message.dataLength}字节")
+
+                    // 根据命令字类型解析具体数据
+                    when (message.commandType) {
+                        CommandType.REQUEST_CONNECT -> {
+                            val connectData = MessageParser.parseConnectConfirm(message)
+                            if (connectData != null) {
+                                appendLine("\n=== 连接确认 ===")
+                                appendLine("仪器类型: ${connectData.instrumentType.displayName}")
+                                appendLine("  原始数据: ${message.data.getOrNull(0)?.let { "%02X".format(it) } ?: "N/A"}")
+                                appendLine("仪器状态: ${connectData.status.description}")
+                                appendLine("  原始数据: ${message.data.getOrNull(1)?.let { "%02X".format(it) } ?: "N/A"}")
+
+                                // 输出到 Logcat
+                                Log.d(TAG, "========== 连接确认数据 ==========")
+                                Log.d(TAG, "仪器类型: ${connectData.instrumentType.displayName}")
+                                Log.d(TAG, "仪器状态: ${connectData.status.description}")
+                                Log.d(TAG, "====================================")
+                            }
+                        }
+                        CommandType.GET_BASIC_INFO -> {
+                            val basicInfo = MessageParser.parseBasicInfo(message)
+                            if (basicInfo != null) {
+                                appendLine("\n=== 仪器基础信息 ===")
+
+                                // 仪器类型 [0:0] 1字节
+                                appendLine("仪器类型: ${basicInfo.instrumentType.displayName}")
+                                appendLine("  原始数据: ${message.data.sliceArray(0..0).joinToString(" ") { "%02X".format(it) }}")
+
+                                // 厂家 [1:32] 32字节
+                                appendLine("厂家: ${basicInfo.manufacturer}")
+                                appendLine("  原始数据: ${message.data.sliceArray(1..32).joinToString(" ") { "%02X".format(it) }}")
+
+                                // 型号 [33:64] 32字节
+                                appendLine("型号: ${basicInfo.model}")
+                                appendLine("  原始数据: ${message.data.sliceArray(33..64).joinToString(" ") { "%02X".format(it) }}")
+
+                                // 序列号 [65:96] 32字节
+                                appendLine("序列号: ${basicInfo.serialNumber}")
+                                appendLine("  原始数据: ${message.data.sliceArray(65..96).joinToString(" ") { "%02X".format(it) }}")
+
+                                // 协议版本 [97:100] 4字节
+                                appendLine("协议版本: ${basicInfo.protocolVersion}")
+                                appendLine("  原始数据: ${message.data.sliceArray(97..100).joinToString(" ") { "%02X".format(it) }}")
+
+                                // 温度 [101:104] 4字节
+                                basicInfo.temperature?.let {
+                                    appendLine("温度: $it ℃")
+                                    appendLine("  原始数据: ${message.data.sliceArray(101..104).joinToString(" ") { "%02X".format(it) }}")
+                                }
+
+                                // 湿度 [105:105] 1字节
+                                basicInfo.humidity?.let {
+                                    appendLine("湿度: $it %")
+                                    appendLine("  原始数据: ${message.data.sliceArray(105..105).joinToString(" ") { "%02X".format(it) }}")
+                                }
+
+                                // 经度 [106:113] 8字节
+                                basicInfo.longitude?.let {
+                                    val direction = if (it >= 0) "东经" else "西经"
+                                    appendLine("经度: ${kotlin.math.abs(it)} $direction")
+                                    appendLine("  原始数据: ${message.data.sliceArray(106..113).joinToString(" ") { "%02X".format(it) }}")
+                                }
+
+                                // 纬度 [114:121] 8字节
+                                basicInfo.latitude?.let {
+                                    val direction = if (it >= 0) "北纬" else "南纬"
+                                    appendLine("纬度: ${kotlin.math.abs(it)} $direction")
+                                    appendLine("  原始数据: ${message.data.sliceArray(114..121).joinToString(" ") { "%02X".format(it) }}")
+                                }
+
+                                // 海拔 [122:125] 4字节
+                                basicInfo.altitude?.let {
+                                    appendLine("海拔: $it 米")
+                                    appendLine("  原始数据: ${message.data.sliceArray(122..125).joinToString(" ") { "%02X".format(it) }}")
+                                }
+
+                                // 输出到 Logcat
+                                Log.d(TAG, "========== 仪器基础信息 ==========")
+                                Log.d(TAG, "仪器类型: ${basicInfo.instrumentType.displayName}")
+                                Log.d(TAG, "厂家: ${basicInfo.manufacturer}")
+                                Log.d(TAG, "型号: ${basicInfo.model}")
+                                Log.d(TAG, "序列号: ${basicInfo.serialNumber}")
+                                Log.d(TAG, "协议版本: ${basicInfo.protocolVersion}")
+                                basicInfo.temperature?.let { Log.d(TAG, "温度: $it ℃") }
+                                basicInfo.humidity?.let { Log.d(TAG, "湿度: $it %") }
+                                basicInfo.longitude?.let {
+                                    val direction = if (it >= 0) "东经" else "西经"
+                                    Log.d(TAG, "经度: ${kotlin.math.abs(it)} $direction")
+                                }
+                                basicInfo.latitude?.let {
+                                    val direction = if (it >= 0) "北纬" else "南纬"
+                                    Log.d(TAG, "纬度: ${kotlin.math.abs(it)} $direction")
+                                }
+                                basicInfo.altitude?.let { Log.d(TAG, "海拔: $it 米") }
+                                Log.d(TAG, "====================================")
+                            }
+                        }
+                        CommandType.GET_CURRENT_DATA -> {
+                            // 测量数据需要根据仪器类型进一步解析
+                            appendLine("原始数据长度: ${message.dataLength}字节")
+
+                            // 尝试解析测量数据
+                            val currentInstrumentType = _connectConfirm.value?.instrumentType
+                                ?: _basicInfo.value?.instrumentType
+
+                            if (currentInstrumentType != null) {
+                                try {
+                                    val parser = MeasurementDataParserFactory.getParser(currentInstrumentType)
+                                    val measurementData = parser.parse(message)
+                                    if (measurementData != null) {
+                                        // 使用带原始数据的格式化方法
+                                        val displayTextWithRawData = measurementData.formatDisplayWithRawData(message.data)
+                                        appendLine("\n测量数据解析结果:")
+                                        appendLine(displayTextWithRawData)
+
+                                        // 输出到 Logcat - 使用不带原始数据的格式（简洁）
+                                        val displayText = measurementData.formatDisplay()
+                                        Log.d(TAG, "========== 测量数据解析结果 ==========")
+                                        displayText.lines().forEach { line ->
+                                            if (line.isNotBlank()) {
+                                                Log.d(TAG, line)
+                                            }
+                                        }
+                                        Log.d(TAG, "====================================")
+                                    }
+                                } catch (e: Exception) {
+                                    appendLine("\n测量数据解析失败: ${e.message}")
+                                    Log.e(TAG, "测量数据解析失败: ${e.message}", e)
+                                }
+                            } else {
+                                appendLine("\n无法解析测量数据: 未知仪器类型")
+                                Log.w(TAG, "无法解析测量数据: 未知仪器类型")
+                            }
+                        }
+                        else -> {
+                            // 其他命令字
+                        }
+                    }
+                }
+
+                rawDataLogger?.logParseEvent(
+                    data = data,
+                    parseType = "报文解析",
+                    success = true,
+                    result = parseResult
+                )
+
                 // 如果有等待的响应，完成它
                 waitingJob?.complete(message)
                 waitingJob = null
+            } else {
+                // 解析失败，记录完整的原始报文
+                rawDataLogger?.logParseEvent(
+                    data = data,
+                    parseType = "报文解析",
+                    success = false,
+                    error = "报文解析失败 - 可能是报文头错误、CRC校验失败、命令字未知或数据格式错误"
+                )
             }
         }
     }

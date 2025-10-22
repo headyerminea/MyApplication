@@ -162,26 +162,30 @@ class BluetoothManager(private val context: Context) {
      * 发送数据
      */
     suspend fun sendData(data: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
-        println("BluetoothManager: 准备发送数据，长度=${data.size}")
-        println("BluetoothManager: 发送数据内容=${data.joinToString(" ") { "%02X".format(it) }}")
+        println("BluetoothManager: ========== 准备发送数据 ==========")
+        println("BluetoothManager: 发送字节数=${data.size}")
+        println("BluetoothManager: 发送数据(HEX): ${data.joinToString(" ") { "%02X".format(it) }}")
 
         if (_connectionState.value != ConnectionState.CONNECTED) {
-            println("BluetoothManager: 发送失败 - 未连接到设备")
+            println("BluetoothManager: [错误] 发送失败 - 未连接到设备")
+            println("BluetoothManager: ====================================")
             return@withContext Result.failure(IllegalStateException("未连接到设备"))
         }
 
         try {
             outputStream?.write(data)
             outputStream?.flush()
-            println("BluetoothManager: 数据发送成功")
+            println("BluetoothManager: [成功] 数据发送成功")
+            println("BluetoothManager: ====================================")
 
             // 记录原始发送数据
             onRawDataSent?.invoke(data)
 
             Result.success(Unit)
         } catch (e: IOException) {
-            println("BluetoothManager: 发送数据异常 - ${e.message}")
+            println("BluetoothManager: [错误] 发送数据异常 - ${e.message}")
             e.printStackTrace()
+            println("BluetoothManager: ====================================")
             disconnect()
             Result.failure(e)
         }
@@ -193,20 +197,25 @@ class BluetoothManager(private val context: Context) {
     private fun startReceiving() {
         receiveJob = scope.launch {
             val buffer = ByteArray(1024)
-            
+
             while (isActive && _connectionState.value == ConnectionState.CONNECTED) {
                 try {
                     val bytesRead = inputStream?.read(buffer) ?: -1
-                    
+
                     if (bytesRead > 0) {
                         val receivedData = buffer.copyOfRange(0, bytesRead)
-                        
+
+                        println("BluetoothManager: ========== 接收到原始数据 ==========")
+                        println("BluetoothManager: 接收字节数=${bytesRead}")
+                        println("BluetoothManager: 原始数据(HEX): ${receivedData.joinToString(" ") { "%02X".format(it) }}")
+                        println("BluetoothManager: ====================================")
+
                         // 记录原始接收数据
                         onRawDataReceived?.invoke(receivedData)
-                        
+
                         // 添加到接收缓冲区
                         receiveBuffer.addAll(receivedData.toList())
-                        
+
                         // 尝试解析完整报文
                         processReceiveBuffer()
                     } else if (bytesRead == -1) {
@@ -217,6 +226,8 @@ class BluetoothManager(private val context: Context) {
                         break
                     }
                 } catch (e: IOException) {
+                    println("BluetoothManager: 接收数据异常 - ${e.message}")
+                    e.printStackTrace()
                     if (isActive) {
                         withContext(Dispatchers.Main) {
                             disconnect()
@@ -232,15 +243,15 @@ class BluetoothManager(private val context: Context) {
      * 处理接收缓冲区，提取完整报文
      */
     private fun processReceiveBuffer() {
-        println("BluetoothManager.processReceiveBuffer: 缓冲区大小=${receiveBuffer.size}")
+        println("BluetoothManager.processReceiveBuffer: ========== 处理接收缓冲区 ==========")
+        println("BluetoothManager.processReceiveBuffer: 缓冲区大小=${receiveBuffer.size}字节")
 
         while (receiveBuffer.size >= 15) { // 最小报文长度
             val bufferArray = receiveBuffer.toByteArray()
-            println("BluetoothManager.processReceiveBuffer: 检查完整报文...")
             val messageLength = MessageParser.hasCompleteMessage(bufferArray)
 
             if (messageLength > 0) {
-                println("BluetoothManager.processReceiveBuffer: 找到完整报文，长度=$messageLength")
+                println("BluetoothManager.processReceiveBuffer: [成功] 提取完整报文，长度=${messageLength}字节")
                 // 提取完整报文
                 val messageBytes = bufferArray.copyOfRange(0, messageLength)
 
@@ -248,10 +259,12 @@ class BluetoothManager(private val context: Context) {
                 repeat(messageLength) { receiveBuffer.removeAt(0) }
 
                 println("BluetoothManager.processReceiveBuffer: 调用 onDataReceived 回调")
+                println("BluetoothManager.processReceiveBuffer: ====================================")
                 // 回调完整报文
                 onDataReceived?.invoke(messageBytes)
             } else {
-                println("BluetoothManager.processReceiveBuffer: 没有完整报文，等待更多数据")
+                println("BluetoothManager.processReceiveBuffer: [等待] 没有完整报文，继续等待更多数据")
+                println("BluetoothManager.processReceiveBuffer: ====================================")
                 // 没有完整报文，等待更多数据
                 break
             }

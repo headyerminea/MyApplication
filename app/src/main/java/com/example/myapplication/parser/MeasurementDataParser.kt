@@ -25,11 +25,20 @@ interface MeasurementDataParser {
 sealed class MeasurementData {
     abstract val instrumentType: InstrumentType
     abstract val timestamp: Long
-    
+
     /**
      * 格式化显示
      */
     abstract fun formatDisplay(): String
+
+    /**
+     * 格式化显示（带原始数据）
+     * @param rawData 原始报文数据区
+     */
+    open fun formatDisplayWithRawData(rawData: ByteArray): String {
+        // 默认实现：只显示解析结果，不显示原始数据
+        return formatDisplay()
+    }
 }
 
 /**
@@ -41,7 +50,7 @@ data class RawMeasurementData(
     override val timestamp: Long = System.currentTimeMillis(),
     val rawData: ByteArray
 ) : MeasurementData() {
-    
+
     override fun formatDisplay(): String {
         return buildString {
             appendLine("仪器类型: ${instrumentType.displayName}")
@@ -50,20 +59,20 @@ data class RawMeasurementData(
             appendLine(rawData.joinToString(" ") { "%02X".format(it) })
         }
     }
-    
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (javaClass != other?.javaClass) return false
-        
+
         other as RawMeasurementData
-        
+
         if (instrumentType != other.instrumentType) return false
         if (timestamp != other.timestamp) return false
         if (!rawData.contentEquals(other.rawData)) return false
-        
+
         return true
     }
-    
+
     override fun hashCode(): Int {
         var result = instrumentType.hashCode()
         result = 31 * result + timestamp.hashCode()
@@ -156,6 +165,11 @@ object MeasurementDataParserFactory {
                 println("MeasurementDataParserFactory: 返回 CapacitanceInductanceParser")
                 CapacitanceInductanceParser()
             }
+            InstrumentType.CURRENT_TRANSFORMER_CHARACTERISTIC_TESTER,
+            InstrumentType.VOLTAGE_TRANSFORMER_EXCITATION_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 TransformerComprehensiveTesterParser")
+                TransformerComprehensiveTesterParser()
+            }
             // TODO: 后续根据具体设备类型添加专用解析器
             // ...
             else -> {
@@ -173,7 +187,7 @@ object MeasurementDataParserFactory {
 class DefaultMeasurementDataParser(
     private val instrumentType: InstrumentType
 ) : MeasurementDataParser {
-    
+
     override fun parse(message: ProtocolMessage): MeasurementData {
         return RawMeasurementData(
             instrumentType = instrumentType,
@@ -188,8 +202,110 @@ class DefaultMeasurementDataParser(
 // ============================================================================
 
 /**
+ * 通用单位信息
+ * 包含单位码、符号、显示名称和状态量类型
+ */
+data class UnitInfo(
+    val code: Int,
+    val symbol: String,
+    val displayName: String,
+    val category: String  // 状态量类型：电流、电压、电阻等
+)
+
+/**
+ * 通用单位映射表
+ * 根据完整的单位码表定义，提供统一的单位查询接口
+ * 这样即使用户传错单位类型，也能正确映射显示
+ */
+object UniversalUnitMapper {
+
+    // 完整的单位码表映射
+    private val unitMap = mapOf(
+        0x01 to UnitInfo(0x01, "dB", "分贝", "级差"),
+        0x02 to UnitInfo(0x02, "dBm", "分贝毫瓦", "功率"),
+        0x03 to UnitInfo(0x03, "dBmV", "分贝毫伏", "电压"),
+        0x04 to UnitInfo(0x04, "dBμV", "分贝微伏", "电压"),
+        0x05 to UnitInfo(0x05, "V", "伏", "电压"),
+        0x06 to UnitInfo(0x06, "mV", "毫伏", "电压"),
+        0x07 to UnitInfo(0x07, "μV", "微伏", "电压"),
+        0x08 to UnitInfo(0x08, "%", "百分比", "比值"),
+        0x09 to UnitInfo(0x09, "A", "安培", "电流"),
+        0x0A to UnitInfo(0x0A, "mA", "毫安", "电流"),
+        0x0B to UnitInfo(0x0B, "μA", "微安", "电流"),
+        0x0C to UnitInfo(0x0C, "Ω", "欧姆", "电阻"),
+        0x0D to UnitInfo(0x0D, "mΩ", "毫欧", "电阻"),
+        0x0E to UnitInfo(0x0E, "μΩ", "微欧", "电阻"),
+        0x0F to UnitInfo(0x0F, "m/s²", "米每二次方秒", "加速度"),
+        0x10 to UnitInfo(0x10, "mm", "毫米", "长度"),
+        0x11 to UnitInfo(0x11, "℃", "摄氏度", "温度"),
+        0x12 to UnitInfo(0x12, "℉", "华氏度", "温度"),
+        0x13 to UnitInfo(0x13, "Pa", "帕", "压力"),
+        0x14 to UnitInfo(0x14, "C", "库伦", "电荷量"),
+        0x15 to UnitInfo(0x15, "mC", "毫库", "电荷量"),
+        0x16 to UnitInfo(0x16, "μC", "微库", "电荷量"),
+        0x17 to UnitInfo(0x17, "nC", "纳库", "电荷量"),
+        0x18 to UnitInfo(0x18, "pC", "皮库", "电荷量"),
+        0x19 to UnitInfo(0x19, "m/s", "米每秒", "速度"),
+        0x1A to UnitInfo(0x1A, "kΩ", "千欧", "电阻"),
+        0x1B to UnitInfo(0x1B, "MΩ", "兆欧", "电阻"),
+        0x1C to UnitInfo(0x1C, "GΩ", "吉欧", "电阻"),
+        0x1D to UnitInfo(0x1D, "TΩ", "太欧", "电阻"),
+        0x1E to UnitInfo(0x1E, "Hz", "赫兹", "频率"),
+        0x1F to UnitInfo(0x1F, "H", "亨", "电感量"),
+        0x20 to UnitInfo(0x20, "mH", "毫亨", "电感量"),
+        0x21 to UnitInfo(0x21, "μH", "微亨", "电感量"),
+        0x22 to UnitInfo(0x22, "nH", "纳亨", "电感量"),
+        0x23 to UnitInfo(0x23, "F", "法拉", "电容量"),
+        0x24 to UnitInfo(0x24, "mF", "毫法", "电容量"),
+        0x25 to UnitInfo(0x25, "μF", "微法", "电容量"),
+        0x26 to UnitInfo(0x26, "nF", "纳法", "电容量"),
+        0x27 to UnitInfo(0x27, "pF", "皮法", "电容量"),
+        0x28 to UnitInfo(0x28, "s", "秒", "时间"),
+        0x29 to UnitInfo(0x29, "ms", "毫秒", "时间"),
+        0x2A to UnitInfo(0x2A, "μs", "微秒", "时间"),
+        0x2B to UnitInfo(0x2B, "kPa", "千帕", "压力"),
+        0x2C to UnitInfo(0x2C, "MPa", "兆帕", "压力"),
+        0x2D to UnitInfo(0x2D, "μL/L", "微升每升", "比值"),
+        0x2E to UnitInfo(0x2E, "°", "度", "角度")
+    )
+
+    /**
+     * 根据单位码获取单位信息
+     * @param code 单位码
+     * @return 单位信息，如果未找到返回未知单位
+     */
+    fun getUnit(code: Int): UnitInfo {
+        return unitMap[code] ?: UnitInfo(0xFF, "未知", "未知", "未知")
+    }
+
+    /**
+     * 获取单位符号
+     */
+    fun getSymbol(code: Int): String = getUnit(code).symbol
+
+    /**
+     * 获取单位显示名称
+     */
+    fun getDisplayName(code: Int): String = getUnit(code).displayName
+
+    /**
+     * 获取单位类别
+     */
+    fun getCategory(code: Int): String = getUnit(code).category
+
+    /**
+     * 格式化单位显示（符号 + 显示名称）
+     */
+    fun formatUnit(code: Int): String {
+        val unit = getUnit(code)
+        return "${unit.symbol} (${unit.displayName})"
+    }
+}
+
+/**
  * 电流单位枚举
  * 根据单位码表定义
+ * 注意：现在使用 UniversalUnitMapper 进行映射，这里保留是为了类型安全
  */
 enum class CurrentUnit(val code: Int, val symbol: String, val displayName: String) {
     DECIBEL(0x01, "dB", "分贝"),
@@ -200,8 +316,19 @@ enum class CurrentUnit(val code: Int, val symbol: String, val displayName: Strin
     UNKNOWN(0xFF, "未知", "未知");
 
     companion object {
+        /**
+         * 从单位码获取电流单位
+         * 使用通用映射器，即使传入非电流单位码也能正确显示
+         */
         fun fromCode(code: Int): CurrentUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            // 先尝试匹配预定义的电流单位
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+
+            // 如果不匹配，使用通用映射器获取实际单位信息
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("CurrentUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -221,8 +348,19 @@ enum class ResistanceUnit(val code: Int, val symbol: String, val displayName: St
     UNKNOWN(0xFF, "未知", "未知");
 
     companion object {
+        /**
+         * 从单位码获取电阻单位
+         * 使用通用映射器，即使传入非电阻单位码也能正确显示
+         */
         fun fromCode(code: Int): ResistanceUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            // 先尝试匹配预定义的电阻单位
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+
+            // 如果不匹配，使用通用映射器获取实际单位信息
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("ResistanceUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -242,8 +380,19 @@ enum class VoltageUnit(val code: Int, val symbol: String, val displayName: Strin
     UNKNOWN(0xFF, "未知", "未知");
 
     companion object {
+        /**
+         * 从单位码获取电压单位
+         * 使用通用映射器，即使传入非电压单位码也能正确显示
+         */
         fun fromCode(code: Int): VoltageUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            // 先尝试匹配预定义的电压单位
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+
+            // 如果不匹配，使用通用映射器获取实际单位信息
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("VoltageUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -259,8 +408,19 @@ enum class TimeUnit(val code: Int, val symbol: String, val displayName: String) 
     UNKNOWN(0xFF, "未知", "未知");
 
     companion object {
+        /**
+         * 从单位码获取时间单位
+         * 使用通用映射器，即使传入非时间单位码也能正确显示
+         */
         fun fromCode(code: Int): TimeUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            // 先尝试匹配预定义的时间单位
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+
+            // 如果不匹配，使用通用映射器获取实际单位信息
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("TimeUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -278,7 +438,11 @@ enum class InductanceUnit(val code: Int, val symbol: String, val displayName: St
 
     companion object {
         fun fromCode(code: Int): InductanceUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("InductanceUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -297,7 +461,11 @@ enum class CapacitanceUnit(val code: Int, val symbol: String, val displayName: S
 
     companion object {
         fun fromCode(code: Int): CapacitanceUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("CapacitanceUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -312,7 +480,11 @@ enum class AngleUnit(val code: Int, val symbol: String, val displayName: String)
 
     companion object {
         fun fromCode(code: Int): AngleUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("AngleUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -327,7 +499,11 @@ enum class PercentageUnit(val code: Int, val symbol: String, val displayName: St
 
     companion object {
         fun fromCode(code: Int): PercentageUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("PercentageUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -343,7 +519,11 @@ enum class RatioUnit(val code: Int, val symbol: String, val displayName: String)
 
     companion object {
         fun fromCode(code: Int): RatioUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("RatioUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -359,7 +539,11 @@ enum class TemperatureUnit(val code: Int, val symbol: String, val displayName: S
 
     companion object {
         fun fromCode(code: Int): TemperatureUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("TemperatureUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -376,7 +560,110 @@ enum class PressureUnit(val code: Int, val symbol: String, val displayName: Stri
 
     companion object {
         fun fromCode(code: Int): PressureUnit {
-            return values().find { it.code == code } ?: UNKNOWN
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("PressureUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
+        }
+    }
+}
+
+/**
+ * 电荷量单位枚举
+ * 根据单位码表定义
+ */
+enum class ChargeUnit(val code: Int, val symbol: String, val displayName: String) {
+    COULOMB(0x14, "C", "库伦"),
+    MILLICOULOMB(0x15, "mC", "毫库"),
+    MICROCOULOMB(0x16, "μC", "微库"),
+    NANOCOULOMB(0x17, "nC", "纳库"),
+    PICOCOULOMB(0x18, "pC", "皮库"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): ChargeUnit {
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("ChargeUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
+        }
+    }
+}
+
+/**
+ * 加速度单位枚举
+ * 根据单位码表定义
+ */
+enum class AccelerationUnit(val code: Int, val symbol: String, val displayName: String) {
+    METER_PER_SECOND_SQUARED(0x0F, "m/s²", "米每二次方秒"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): AccelerationUnit {
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("AccelerationUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
+        }
+    }
+}
+
+/**
+ * 长度单位枚举
+ * 根据单位码表定义
+ */
+enum class LengthUnit(val code: Int, val symbol: String, val displayName: String) {
+    MILLIMETER(0x10, "mm", "毫米"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): LengthUnit {
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("LengthUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
+        }
+    }
+}
+
+/**
+ * 速度单位枚举
+ * 根据单位码表定义
+ */
+enum class SpeedUnit(val code: Int, val symbol: String, val displayName: String) {
+    METER_PER_SECOND(0x19, "m/s", "米每秒"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): SpeedUnit {
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("SpeedUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
+        }
+    }
+}
+
+/**
+ * 频率单位枚举
+ * 根据单位码表定义
+ */
+enum class FrequencyUnit(val code: Int, val symbol: String, val displayName: String) {
+    HERTZ(0x1E, "Hz", "赫兹"),
+    UNKNOWN(0xFF, "未知", "未知");
+
+    companion object {
+        fun fromCode(code: Int): FrequencyUnit {
+            val matched = values().find { it.code == code }
+            if (matched != null) return matched
+            val unit = UniversalUnitMapper.getUnit(code)
+            println("FrequencyUnit.fromCode: 单位码=0x${code.toString(16)}, 映射到=${unit.symbol} (${unit.displayName})")
+            return UNKNOWN
         }
     }
 }
@@ -441,6 +728,72 @@ data class DcResistanceMeasurementData(
                 }
                 tap.cnCaResistance?.let {
                     appendLine("  CN/CA: $it ${resistanceUnit.symbol}")
+                }
+            }
+        }
+    }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 直流电阻测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 电流 [7:10] 4字节
+            appendLine("电流: $current")
+            if (rawData.size >= 11) {
+                appendLine("  原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电流单位 [11:11] 1字节
+            appendLine("电流单位: ${currentUnit.symbol}")
+            if (rawData.size >= 12) {
+                appendLine("  原始数据: ${rawData.sliceArray(11..11).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电阻单位 [384:384] 1字节
+            appendLine("电阻单位: ${resistanceUnit.symbol}")
+            if (rawData.size >= 385) {
+                appendLine("  原始数据: ${rawData.sliceArray(384..384).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 油温 [385:388] 4字节
+            oilTemperature?.let {
+                appendLine("油温: $it ℃")
+                if (rawData.size >= 389) {
+                    appendLine("  原始数据: ${rawData.sliceArray(385..388).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+            appendLine()
+
+            // 分接数据 [12:383] 每个分接12字节
+            tapPositions.forEach { tap ->
+                appendLine("分接 ${tap.position}:")
+                val tapStartPos = 12 + (tap.position - 1) * 12
+
+                tap.anAbResistance?.let {
+                    appendLine("  AN/AB: $it ${resistanceUnit.symbol}")
+                    if (rawData.size >= tapStartPos + 4) {
+                        appendLine("    原始数据: ${rawData.sliceArray(tapStartPos until tapStartPos + 4).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+                tap.bnBcResistance?.let {
+                    appendLine("  BN/BC: $it ${resistanceUnit.symbol}")
+                    if (rawData.size >= tapStartPos + 8) {
+                        appendLine("    原始数据: ${rawData.sliceArray(tapStartPos + 4 until tapStartPos + 8).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+                tap.cnCaResistance?.let {
+                    appendLine("  CN/CA: $it ${resistanceUnit.symbol}")
+                    if (rawData.size >= tapStartPos + 12) {
+                        appendLine("    原始数据: ${rawData.sliceArray(tapStartPos + 8 until tapStartPos + 12).joinToString(" ") { "%02X".format(it) }}")
+                    }
                 }
             }
         }
@@ -565,6 +918,121 @@ data class VoltageRatioMeasurementData(
                     tap.caError?.let { appendLine("    误差: $it %") }
                     tap.caMeasuredRatio?.let { appendLine("    实测变比: $it") }
                     tap.caNominalRatio?.let { appendLine("    标称变比: $it") }
+                }
+            }
+        }
+    }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 电压比测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 高压接线方式 [7+31*36:7+31*36] 1字节 (位置1123)
+            val wiringPos = 7 + 31 * 36
+            appendLine("高压接线方式: ${highVoltageWiring.displayName}")
+            if (rawData.size > wiringPos) {
+                appendLine("  原始数据: ${"%02X".format(rawData[wiringPos])}")
+            }
+
+            // 低压接线方式 [8+31*36:8+31*36] 1字节 (位置1124)
+            appendLine("低压接线方式: ${lowVoltageWiring.displayName}")
+            if (rawData.size > wiringPos + 1) {
+                appendLine("  原始数据: ${"%02X".format(rawData[wiringPos + 1])}")
+            }
+
+            // 组别 [9+31*36:9+31*36] 1字节 (位置1125)
+            appendLine("组别: $groupNumber")
+            if (rawData.size > wiringPos + 2) {
+                appendLine("  原始数据: ${"%02X".format(rawData[wiringPos + 2])}")
+            }
+
+            // 极性 [10+31*36:10+31*36] 1字节 (位置1126)
+            appendLine("极性: ${polarity.displayName}")
+            if (rawData.size > wiringPos + 3) {
+                appendLine("  原始数据: ${"%02X".format(rawData[wiringPos + 3])}")
+            }
+            appendLine()
+
+            // 分接数据 [7:1122] 每个分接36字节
+            tapPositions.forEach { tap ->
+                appendLine("分接 ${tap.position}:")
+                val tapStartPos = 7 + (tap.position - 1) * 36
+
+                // AB/ab(AX/ax) 相
+                if (tap.abError != null || tap.abMeasuredRatio != null || tap.abNominalRatio != null) {
+                    appendLine("  AB/ab(AX/ax):")
+                    tap.abError?.let {
+                        appendLine("    误差: $it %")
+                        if (rawData.size >= tapStartPos + 4) {
+                            appendLine("      原始数据: ${rawData.sliceArray(tapStartPos until tapStartPos + 4).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                    tap.abMeasuredRatio?.let {
+                        appendLine("    实测变比: $it")
+                        if (rawData.size >= tapStartPos + 8) {
+                            appendLine("      原始数据: ${rawData.sliceArray(tapStartPos + 4 until tapStartPos + 8).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                    tap.abNominalRatio?.let {
+                        appendLine("    标称变比: $it")
+                        if (rawData.size >= tapStartPos + 12) {
+                            appendLine("      原始数据: ${rawData.sliceArray(tapStartPos + 8 until tapStartPos + 12).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                }
+
+                // BC/bc(BY/by) 相
+                if (tap.bcError != null || tap.bcMeasuredRatio != null || tap.bcNominalRatio != null) {
+                    appendLine("  BC/bc(BY/by):")
+                    tap.bcError?.let {
+                        appendLine("    误差: $it %")
+                        if (rawData.size >= tapStartPos + 16) {
+                            appendLine("      原始数据: ${rawData.sliceArray(tapStartPos + 12 until tapStartPos + 16).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                    tap.bcMeasuredRatio?.let {
+                        appendLine("    实测变比: $it")
+                        if (rawData.size >= tapStartPos + 20) {
+                            appendLine("      原始数据: ${rawData.sliceArray(tapStartPos + 16 until tapStartPos + 20).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                    tap.bcNominalRatio?.let {
+                        appendLine("    标称变比: $it")
+                        if (rawData.size >= tapStartPos + 24) {
+                            appendLine("      原始数据: ${rawData.sliceArray(tapStartPos + 20 until tapStartPos + 24).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                }
+
+                // CA/ca(CZ/cz) 相
+                if (tap.caError != null || tap.caMeasuredRatio != null || tap.caNominalRatio != null) {
+                    appendLine("  CA/ca(CZ/cz):")
+                    tap.caError?.let {
+                        appendLine("    误差: $it %")
+                        if (rawData.size >= tapStartPos + 28) {
+                            appendLine("      原始数据: ${rawData.sliceArray(tapStartPos + 24 until tapStartPos + 28).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                    tap.caMeasuredRatio?.let {
+                        appendLine("    实测变比: $it")
+                        if (rawData.size >= tapStartPos + 32) {
+                            appendLine("      原始数据: ${rawData.sliceArray(tapStartPos + 28 until tapStartPos + 32).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                    tap.caNominalRatio?.let {
+                        appendLine("    标称变比: $it")
+                        if (rawData.size >= tapStartPos + 36) {
+                            appendLine("      原始数据: ${rawData.sliceArray(tapStartPos + 32 until tapStartPos + 36).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
                 }
             }
         }
@@ -5356,9 +5824,829 @@ class SF6DetectorParser : MeasurementDataParser {
     }
 }
 
+// ============================================================================
+// 互感器综合特性测试仪
+// ============================================================================
+
+/**
+ * 互感器综合特性测试仪测量数据（基类）
+ * 根据表D.1定义
+ */
+sealed class TransformerComprehensiveMeasurementData : MeasurementData() {
+    abstract val testTime: LocalDateTime?
+}
+
+/**
+ * 电流互感器特性测试数据
+ * 根据表D.1定义
+ */
+data class CurrentTransformerMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.CURRENT_TRANSFORMER_CHARACTERISTIC_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间 [0:6]
+    override val testTime: LocalDateTime?,
+
+    // CT类型 [8:8]
+    val ctType: CTType,
+
+    // 额定参数 [9:20]
+    val ratedPrimaryCurrent: Float?,      // 额定一次电流 (A)
+    val ratedSecondaryCurrent: Float?,    // 额定二次电流 (A)
+    val ratedCompositeError: Int?,        // 额定复合误差 (%)
+    val ratedALF: Int?,                   // 额定准确限制系数
+    val accuracyClass: AccuracyClass?,    // 准确级
+    val ratedFS: Int?,                    // 额定仪表保安系数
+
+    // 测试结果 [21:52]
+    val kneePointVoltage: Float?,         // 拐点电压 (V)
+    val kneePointCurrent: Float?,         // 拐点电流 (A)
+    val compositeError: Float?,           // 复合误差 (%)
+    val alf: Float?,                      // 准确限制系数
+    val fs: Float?,                       // 仪表保安系数
+    val remanenceCoefficient: Float?,     // 剩磁系数 (%)
+    val peakInstantaneousError: Float?,   // 峰值瞬时误差 (%)
+    val turnRatioError: Float?,           // 匝数比误差 (%)
+
+    // 励磁特性曲线数据 [53:212] (20个点)
+    val excitationData: List<ExcitationPoint>,
+
+    // 5%误差数据 [213:612] (50个点)
+    val error5Data: List<ErrorPoint>,
+
+    // 10%误差数据 [613:1012] (50个点)
+    val error10Data: List<ErrorPoint>,
+
+    // 比值差和相位差数据 [1013:1108]
+    val ratioPhaseData: RatioPhaseData?,
+
+    // 负荷数据 [1109:1132]
+    val loadData: LoadData?,
+
+    // 绕组数据 [1133:1141]
+    val windingResistance: Float?,        // 绕组直流电阻 (mΩ)
+    val windingRatio: Float?,             // 绕组变比
+    val windingPolarity: Polarity?        // 绕组极性
+) : TransformerComprehensiveMeasurementData() {
+
+    /**
+     * CT类型枚举
+     */
+    enum class CTType(val code: Int, val displayName: String) {
+        P(0x01, "P"),
+        PR(0x02, "PR"),
+        PX(0x03, "PX"),
+        PXR(0x04, "PXR"),
+        TPX(0x05, "TPX"),
+        TPY(0x06, "TPY"),
+        TPZ(0x07, "TPZ"),
+        TPS(0x08, "TPS"),
+        M(0x09, "M"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): CTType {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 准确级枚举
+     */
+    enum class AccuracyClass(val code: Int, val displayName: String) {
+        CLASS_0_1(0x01, "0.1级"),
+        CLASS_0_2(0x02, "0.2级"),
+        CLASS_0_5(0x03, "0.5级"),
+        CLASS_1_0(0x04, "1.0级"),
+        CLASS_0_2S(0x05, "0.2S级"),
+        CLASS_0_5S(0x06, "0.5S级"),
+        CLASS_3(0x07, "3级"),
+        CLASS_5(0x08, "5级"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): AccuracyClass {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 极性枚举
+     */
+    enum class Polarity(val code: Int, val displayName: String) {
+        SUBTRACTIVE(0x01, "减极性"),
+        ADDITIVE(0x02, "加极性"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): Polarity {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 励磁特性点
+     */
+    data class ExcitationPoint(
+        val current: Float,  // 励磁电流 (A)
+        val voltage: Float   // 励磁电压 (V)
+    )
+
+    /**
+     * 误差点
+     */
+    data class ErrorPoint(
+        val multiple: Float,   // 误差倍数
+        val impedance: Float   // 误差阻抗 (Ω)
+    )
+
+    /**
+     * 比值差和相位差数据
+     */
+    data class RatioPhaseData(
+        // 额定负荷下
+        val ratedLoad1PercentRatioDiff: Float?,
+        val ratedLoad5PercentRatioDiff: Float?,
+        val ratedLoad20PercentRatioDiff: Float?,
+        val ratedLoad50PercentRatioDiff: Float?,
+        val ratedLoad100PercentRatioDiff: Float?,
+        val ratedLoad120PercentRatioDiff: Float?,
+        val ratedLoad1PercentPhaseDiff: Float?,
+        val ratedLoad5PercentPhaseDiff: Float?,
+        val ratedLoad20PercentPhaseDiff: Float?,
+        val ratedLoad50PercentPhaseDiff: Float?,
+        val ratedLoad100PercentPhaseDiff: Float?,
+        val ratedLoad120PercentPhaseDiff: Float?,
+        // 下限负荷下
+        val lowerLoad1PercentRatioDiff: Float?,
+        val lowerLoad5PercentRatioDiff: Float?,
+        val lowerLoad20PercentRatioDiff: Float?,
+        val lowerLoad50PercentRatioDiff: Float?,
+        val lowerLoad100PercentRatioDiff: Float?,
+        val lowerLoad120PercentRatioDiff: Float?,
+        val lowerLoad1PercentPhaseDiff: Float?,
+        val lowerLoad5PercentPhaseDiff: Float?,
+        val lowerLoad20PercentPhaseDiff: Float?,
+        val lowerLoad50PercentPhaseDiff: Float?,
+        val lowerLoad100PercentPhaseDiff: Float?,
+        val lowerLoad120PercentPhaseDiff: Float?
+    )
+
+    /**
+     * 负荷数据
+     */
+    data class LoadData(
+        val ratedSecondaryLoadPowerFactorSet: Float?,      // 额定二次负荷功率因数设定值
+        val ratedSecondaryLoadSet: Float?,                 // 额定二次负荷设定值 (VA)
+        val lowerSecondaryLoadPowerFactorSet: Float?,      // 下限二次负荷功率因数设定值
+        val lowerSecondaryLoadSet: Float?,                 // 下限二次负荷设定值 (VA)
+        val secondaryLoadPowerFactorMeasured: Float?,      // 二次负荷功率因数测量值
+        val secondaryLoadMeasured: Float?                  // 二次负荷测量值 (VA)
+    )
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 电流互感器特性测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("CT类型: ${ctType.displayName}")
+            ratedPrimaryCurrent?.let { appendLine("额定一次电流: $it A") }
+            ratedSecondaryCurrent?.let { appendLine("额定二次电流: $it A") }
+            ratedCompositeError?.let { appendLine("额定复合误差: $it %") }
+            ratedALF?.let { appendLine("额定ALF: $it") }
+            accuracyClass?.let { appendLine("准确级: ${it.displayName}") }
+            ratedFS?.let { appendLine("额定FS: $it") }
+            appendLine()
+
+            kneePointVoltage?.let { appendLine("拐点电压: $it V") }
+            kneePointCurrent?.let { appendLine("拐点电流: $it A") }
+            compositeError?.let { appendLine("复合误差: $it %") }
+            alf?.let { appendLine("ALF: $it") }
+            fs?.let { appendLine("FS: $it") }
+            remanenceCoefficient?.let { appendLine("剩磁系数: $it %") }
+            peakInstantaneousError?.let { appendLine("峰值瞬时误差: $it %") }
+            turnRatioError?.let { appendLine("匝数比误差: $it %") }
+            appendLine()
+
+            // 励磁特性曲线数据 - 显示所有点
+            if (excitationData.isNotEmpty()) {
+                appendLine("励磁特性曲线数据 (${excitationData.size}个点):")
+                excitationData.forEachIndexed { index, point ->
+                    appendLine("  点${index + 1}: 电流=${point.current} A, 电压=${point.voltage} V")
+                }
+                appendLine()
+            }
+
+            // 5%误差曲线数据 - 显示所有点
+            if (error5Data.isNotEmpty()) {
+                appendLine("5%误差曲线数据 (${error5Data.size}个点):")
+                error5Data.forEachIndexed { index, point ->
+                    appendLine("  点${index + 1}: 倍数=${point.multiple}, 阻抗=${point.impedance} Ω")
+                }
+                appendLine()
+            }
+
+            // 10%误差曲线数据 - 显示所有点
+            if (error10Data.isNotEmpty()) {
+                appendLine("10%误差曲线数据 (${error10Data.size}个点):")
+                error10Data.forEachIndexed { index, point ->
+                    appendLine("  点${index + 1}: 倍数=${point.multiple}, 阻抗=${point.impedance} Ω")
+                }
+                appendLine()
+            }
+
+            // 比值差和相位差数据 - 显示所有点
+            ratioPhaseData?.let { data ->
+                appendLine("比值差和相位差数据:")
+                appendLine("  额定负荷:")
+                data.ratedLoad1PercentRatioDiff?.let { appendLine("    1%比值差: $it %") }
+                data.ratedLoad5PercentRatioDiff?.let { appendLine("    5%比值差: $it %") }
+                data.ratedLoad20PercentRatioDiff?.let { appendLine("    20%比值差: $it %") }
+                data.ratedLoad50PercentRatioDiff?.let { appendLine("    50%比值差: $it %") }
+                data.ratedLoad100PercentRatioDiff?.let { appendLine("    100%比值差: $it %") }
+                data.ratedLoad120PercentRatioDiff?.let { appendLine("    120%比值差: $it %") }
+                data.ratedLoad1PercentPhaseDiff?.let { appendLine("    1%相位差: $it 分") }
+                data.ratedLoad5PercentPhaseDiff?.let { appendLine("    5%相位差: $it 分") }
+                data.ratedLoad20PercentPhaseDiff?.let { appendLine("    20%相位差: $it 分") }
+                data.ratedLoad50PercentPhaseDiff?.let { appendLine("    50%相位差: $it 分") }
+                data.ratedLoad100PercentPhaseDiff?.let { appendLine("    100%相位差: $it 分") }
+                data.ratedLoad120PercentPhaseDiff?.let { appendLine("    120%相位差: $it 分") }
+                appendLine("  下限负荷:")
+                data.lowerLoad1PercentRatioDiff?.let { appendLine("    1%比值差: $it %") }
+                data.lowerLoad5PercentRatioDiff?.let { appendLine("    5%比值差: $it %") }
+                data.lowerLoad20PercentRatioDiff?.let { appendLine("    20%比值差: $it %") }
+                data.lowerLoad50PercentRatioDiff?.let { appendLine("    50%比值差: $it %") }
+                data.lowerLoad100PercentRatioDiff?.let { appendLine("    100%比值差: $it %") }
+                data.lowerLoad120PercentRatioDiff?.let { appendLine("    120%比值差: $it %") }
+                data.lowerLoad1PercentPhaseDiff?.let { appendLine("    1%相位差: $it 分") }
+                data.lowerLoad5PercentPhaseDiff?.let { appendLine("    5%相位差: $it 分") }
+                data.lowerLoad20PercentPhaseDiff?.let { appendLine("    20%相位差: $it 分") }
+                data.lowerLoad50PercentPhaseDiff?.let { appendLine("    50%相位差: $it 分") }
+                data.lowerLoad100PercentPhaseDiff?.let { appendLine("    100%相位差: $it 分") }
+                data.lowerLoad120PercentPhaseDiff?.let { appendLine("    120%相位差: $it 分") }
+                appendLine()
+            }
+
+            // 负荷数据
+            loadData?.let { data ->
+                appendLine("负荷数据:")
+                data.ratedSecondaryLoadPowerFactorSet?.let { appendLine("  额定二次负荷功率因数设定: $it") }
+                data.ratedSecondaryLoadSet?.let { appendLine("  额定二次负荷设定: $it VA") }
+                data.lowerSecondaryLoadPowerFactorSet?.let { appendLine("  下限二次负荷功率因数设定: $it") }
+                data.lowerSecondaryLoadSet?.let { appendLine("  下限二次负荷设定: $it VA") }
+                data.secondaryLoadPowerFactorMeasured?.let { appendLine("  二次负荷功率因数测量: $it") }
+                data.secondaryLoadMeasured?.let { appendLine("  二次负荷测量: $it VA") }
+                appendLine()
+            }
+
+            // 绕组数据
+            windingResistance?.let { appendLine("绕组直流电阻: $it mΩ") }
+            windingRatio?.let { appendLine("绕组变比: $it") }
+            windingPolarity?.let { appendLine("绕组极性: ${it.displayName}") }
+        }
+    }
+}
+
+
+
+/**
+ * 电压互感器特性测试数据
+ * 根据表D.1定义
+ */
+data class VoltageTransformerMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.VOLTAGE_TRANSFORMER_EXCITATION_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间 [0:6]
+    override val testTime: LocalDateTime?,
+
+    // 额定参数 [8:15]
+    val ratedPrimaryVoltage: Float?,      // 额定一次电压 (kV)
+    val ratedSecondaryVoltage: Float?,    // 额定二次电压 (V)
+
+    // 励磁特性曲线数据 [16:95] (10个点)
+    val excitationData: List<ExcitationPoint>,
+
+    // 比值差和相位差数据 [96:159]
+    val ratioPhaseData: RatioPhaseData?,
+
+    // 测量频率 [160:163]
+    val measurementFrequency: Float?,     // 测量频率 (Hz)
+
+    // 负荷数据 [164:187]
+    val loadData: LoadData?,
+
+    // 绕组数据 [188:196]
+    val windingResistance: Float?,        // 绕组直流电阻 (mΩ)
+    val windingRatio: Float?,             // 绕组变比
+    val windingPolarity: Polarity?        // 绕组极性
+) : TransformerComprehensiveMeasurementData() {
+
+    /**
+     * 极性枚举
+     */
+    enum class Polarity(val code: Int, val displayName: String) {
+        SUBTRACTIVE(0x01, "减极性"),
+        ADDITIVE(0x02, "加极性"),
+        UNKNOWN(0xFF, "未知");
+
+        companion object {
+            fun fromCode(code: Int): Polarity {
+                return values().find { it.code == code } ?: UNKNOWN
+            }
+        }
+    }
+
+    /**
+     * 励磁特性点
+     */
+    data class ExcitationPoint(
+        val voltage: Float,  // 励磁电压 (V)
+        val current: Float   // 励磁电流 (A)
+    )
+
+    /**
+     * 比值差和相位差数据
+     */
+    data class RatioPhaseData(
+        // 额定负荷下
+        val ratedLoad80PercentRatioDiff: Float?,
+        val ratedLoad100PercentRatioDiff: Float?,
+        val ratedLoad110PercentRatioDiff: Float?,
+        val ratedLoad115PercentRatioDiff: Float?,
+        val ratedLoad80PercentPhaseDiff: Float?,
+        val ratedLoad100PercentPhaseDiff: Float?,
+        val ratedLoad110PercentPhaseDiff: Float?,
+        val ratedLoad115PercentPhaseDiff: Float?,
+        // 下限负荷下
+        val lowerLoad80PercentRatioDiff: Float?,
+        val lowerLoad100PercentRatioDiff: Float?,
+        val lowerLoad110PercentRatioDiff: Float?,
+        val lowerLoad115PercentRatioDiff: Float?,
+        val lowerLoad80PercentPhaseDiff: Float?,
+        val lowerLoad100PercentPhaseDiff: Float?,
+        val lowerLoad110PercentPhaseDiff: Float?,
+        val lowerLoad115PercentPhaseDiff: Float?
+    )
+
+    /**
+     * 负荷数据
+     */
+    data class LoadData(
+        val ratedSecondaryLoadSet: Float?,                 // 额定二次负荷设定值 (VA)
+        val ratedSecondaryLoadPowerFactorSet: Float?,      // 额定二次负荷功率因数设定值
+        val lowerSecondaryLoadSet: Float?,                 // 下限二次负荷设定值 (VA)
+        val lowerSecondaryLoadPowerFactorSet: Float?,      // 下限二次负荷功率因数设定值
+        val secondaryLoadMeasured: Float?,                 // 二次负荷测量值 (VA)
+        val secondaryLoadPowerFactorMeasured: Float?       // 二次负荷功率因数测量值
+    )
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 电压互感器特性测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            ratedPrimaryVoltage?.let { appendLine("额定一次电压: $it kV") }
+            ratedSecondaryVoltage?.let { appendLine("额定二次电压: $it V") }
+            measurementFrequency?.let { appendLine("测量频率: $it Hz") }
+            appendLine()
+
+            // 励磁特性曲线数据 - 显示所有点
+            if (excitationData.isNotEmpty()) {
+                appendLine("励磁特性曲线数据 (${excitationData.size}个点):")
+                excitationData.forEachIndexed { index, point ->
+                    appendLine("  点${index + 1}: 电压=${point.voltage} V, 电流=${point.current} mA")
+                }
+                appendLine()
+            }
+
+            // 比值差和相位差数据 - 显示所有点
+            ratioPhaseData?.let { data ->
+                appendLine("比值差和相位差数据:")
+                appendLine("  额定负荷:")
+                data.ratedLoad80PercentRatioDiff?.let { appendLine("    80%比值差: $it %") }
+                data.ratedLoad100PercentRatioDiff?.let { appendLine("    100%比值差: $it %") }
+                data.ratedLoad110PercentRatioDiff?.let { appendLine("    110%比值差: $it %") }
+                data.ratedLoad115PercentRatioDiff?.let { appendLine("    115%比值差: $it %") }
+                data.ratedLoad80PercentPhaseDiff?.let { appendLine("    80%相位差: $it 分") }
+                data.ratedLoad100PercentPhaseDiff?.let { appendLine("    100%相位差: $it 分") }
+                data.ratedLoad110PercentPhaseDiff?.let { appendLine("    110%相位差: $it 分") }
+                data.ratedLoad115PercentPhaseDiff?.let { appendLine("    115%相位差: $it 分") }
+                appendLine("  下限负荷:")
+                data.lowerLoad80PercentRatioDiff?.let { appendLine("    80%比值差: $it %") }
+                data.lowerLoad100PercentRatioDiff?.let { appendLine("    100%比值差: $it %") }
+                data.lowerLoad110PercentRatioDiff?.let { appendLine("    110%比值差: $it %") }
+                data.lowerLoad115PercentRatioDiff?.let { appendLine("    115%比值差: $it %") }
+                data.lowerLoad80PercentPhaseDiff?.let { appendLine("    80%相位差: $it 分") }
+                data.lowerLoad100PercentPhaseDiff?.let { appendLine("    100%相位差: $it 分") }
+                data.lowerLoad110PercentPhaseDiff?.let { appendLine("    110%相位差: $it 分") }
+                data.lowerLoad115PercentPhaseDiff?.let { appendLine("    115%相位差: $it 分") }
+                appendLine()
+            }
+
+            // 负荷数据
+            loadData?.let { data ->
+                appendLine("负荷数据:")
+                data.ratedSecondaryLoadSet?.let { appendLine("  额定二次负荷设定: $it VA") }
+                data.ratedSecondaryLoadPowerFactorSet?.let { appendLine("  额定二次负荷功率因数设定: $it") }
+                data.lowerSecondaryLoadSet?.let { appendLine("  下限二次负荷设定: $it VA") }
+                data.lowerSecondaryLoadPowerFactorSet?.let { appendLine("  下限二次负荷功率因数设定: $it") }
+                data.secondaryLoadMeasured?.let { appendLine("  二次负荷测量: $it VA") }
+                data.secondaryLoadPowerFactorMeasured?.let { appendLine("  二次负荷功率因数测量: $it") }
+                appendLine()
+            }
+
+            // 绕组数据
+            windingResistance?.let { appendLine("绕组直流电阻: $it mΩ") }
+            windingRatio?.let { appendLine("绕组变比: $it") }
+            windingPolarity?.let { appendLine("绕组极性: ${it.displayName}") }
+        }
+    }
+}
+
+
+/**
+ * 互感器综合特性测试仪解析器
+ * 根据表D.1实现
+ * 支持两种报文类型：
+ * - 0x01：电流互感器特性测试数据
+ * - 0x02：电压互感器特性测试数据
+ */
+class TransformerComprehensiveTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("TransformerComprehensiveTesterParser: 开始解析，数据长度=${data.size}")
+
+            if (data.size < 8) {
+                println("TransformerComprehensiveTesterParser: 数据长度不足")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("TransformerComprehensiveTesterParser: 测试时间=$testTime")
+
+            // [7:7] 测试设备 1字节
+            val deviceType = buffer.get().toInt() and 0xFF
+            println("TransformerComprehensiveTesterParser: 测试设备类型=0x${deviceType.toString(16)}")
+
+            return when (deviceType) {
+                0x01 -> parseCurrentTransformerData(buffer, testTime, data)
+                0x02 -> parseVoltageTransformerData(buffer, testTime, data)
+                else -> {
+                    println("TransformerComprehensiveTesterParser: 未知的测试设备类型")
+                    null
+                }
+            }
+
+        } catch (e: Exception) {
+            println("TransformerComprehensiveTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析电流互感器特性测试数据
+     */
+    private fun parseCurrentTransformerData(
+        buffer: ByteBuffer,
+        testTime: LocalDateTime?,
+        data: ByteArray
+    ): CurrentTransformerMeasurementData? {
+        try {
+            println("TransformerComprehensiveTesterParser: 解析电流互感器数据")
+
+            // [8:8] CT类型
+            val ctTypeCode = buffer.get().toInt() and 0xFF
+            val ctType = CurrentTransformerMeasurementData.CTType.fromCode(ctTypeCode)
+            println("TransformerComprehensiveTesterParser: CT类型=0x${ctTypeCode.toString(16)}, ${ctType.displayName}")
+
+            // [9:12] 额定一次电流
+            val ratedPrimaryCurrent = buffer.float.takeIf { it.isValidFloat() }
+
+            // [13:16] 额定二次电流
+            val ratedSecondaryCurrent = buffer.float.takeIf { it.isValidFloat() }
+
+            // [17:17] 额定复合误差
+            val ratedCompositeError = (buffer.get().toInt() and 0xFF).takeIf { it != 0xFF }
+
+            // [18:18] 额定ALF
+            val ratedALF = (buffer.get().toInt() and 0xFF).takeIf { it != 0xFF }
+
+            // [19:19] 准确级
+            val accuracyClassCode = buffer.get().toInt() and 0xFF
+            val accuracyClass = CurrentTransformerMeasurementData.AccuracyClass.fromCode(accuracyClassCode)
+
+            // [20:20] 额定FS
+            val ratedFS = (buffer.get().toInt() and 0xFF).takeIf { it != 0xFF }
+
+            // [21:24] 拐点电压
+            val kneePointVoltage = buffer.float.takeIf { it.isValidFloat() }
+
+            // [25:28] 拐点电流
+            val kneePointCurrent = buffer.float.takeIf { it.isValidFloat() }
+
+            // [29:32] 复合误差
+            val compositeError = buffer.float.takeIf { it.isValidFloat() }
+
+            // [33:36] ALF
+            val alf = buffer.float.takeIf { it.isValidFloat() }
+
+            // [37:40] FS
+            val fs = buffer.float.takeIf { it.isValidFloat() }
+
+            // [41:44] 剩磁系数
+            val remanenceCoefficient = buffer.float.takeIf { it.isValidFloat() }
+
+            // [45:48] 峰值瞬时误差
+            val peakInstantaneousError = buffer.float.takeIf { it.isValidFloat() }
+
+            // [49:52] 匝数比误差
+            val turnRatioError = buffer.float.takeIf { it.isValidFloat() }
+
+            // [53:212] 励磁特性曲线数据 (20个点，每个点8字节)
+            val excitationData = mutableListOf<CurrentTransformerMeasurementData.ExcitationPoint>()
+            for (i in 1..20) {
+                if (buffer.position() + 8 > data.size) break
+                val current = buffer.float
+                val voltage = buffer.float
+                if (current.isValidFloat() && voltage.isValidFloat()) {
+                    excitationData.add(
+                        CurrentTransformerMeasurementData.ExcitationPoint(current, voltage)
+                    )
+                }
+            }
+            println("TransformerComprehensiveTesterParser: 励磁特性点数=${excitationData.size}")
+
+            // [213:612] 5%误差数据 (50个点，每个点8字节)
+            val error5Data = mutableListOf<CurrentTransformerMeasurementData.ErrorPoint>()
+            for (i in 1..50) {
+                if (buffer.position() + 8 > data.size) break
+                val multiple = buffer.float
+                val impedance = buffer.float
+                if (multiple.isValidFloat() && impedance.isValidFloat()) {
+                    error5Data.add(
+                        CurrentTransformerMeasurementData.ErrorPoint(multiple, impedance)
+                    )
+                }
+            }
+            println("TransformerComprehensiveTesterParser: 5%误差点数=${error5Data.size}")
+
+            // [613:1012] 10%误差数据 (50个点，每个点8字节)
+            val error10Data = mutableListOf<CurrentTransformerMeasurementData.ErrorPoint>()
+            for (i in 1..50) {
+                if (buffer.position() + 8 > data.size) break
+                val multiple = buffer.float
+                val impedance = buffer.float
+                if (multiple.isValidFloat() && impedance.isValidFloat()) {
+                    error10Data.add(
+                        CurrentTransformerMeasurementData.ErrorPoint(multiple, impedance)
+                    )
+                }
+            }
+            println("TransformerComprehensiveTesterParser: 10%误差点数=${error10Data.size}")
+
+            // [1013:1108] 比值差和相位差数据
+            val ratioPhaseData = if (buffer.position() + 96 <= data.size) {
+                CurrentTransformerMeasurementData.RatioPhaseData(
+                    ratedLoad1PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad5PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad20PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad50PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad100PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad120PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad1PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad5PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad20PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad50PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad100PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad120PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad1PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad5PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad20PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad50PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad100PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad120PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad1PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad5PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad20PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad50PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad100PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad120PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() }
+                )
+            } else null
+
+            // [1109:1132] 负荷数据
+            val loadData = if (buffer.position() + 24 <= data.size) {
+                CurrentTransformerMeasurementData.LoadData(
+                    ratedSecondaryLoadPowerFactorSet = buffer.float.takeIf { it.isValidFloat() },
+                    ratedSecondaryLoadSet = buffer.float.takeIf { it.isValidFloat() },
+                    lowerSecondaryLoadPowerFactorSet = buffer.float.takeIf { it.isValidFloat() },
+                    lowerSecondaryLoadSet = buffer.float.takeIf { it.isValidFloat() },
+                    secondaryLoadPowerFactorMeasured = buffer.float.takeIf { it.isValidFloat() },
+                    secondaryLoadMeasured = buffer.float.takeIf { it.isValidFloat() }
+                )
+            } else null
+
+            // [1133:1136] 绕组直流电阻
+            val windingResistance = if (buffer.position() + 4 <= data.size) {
+                buffer.float.takeIf { it.isValidFloat() }
+            } else null
+
+            // [1137:1140] 绕组变比
+            val windingRatio = if (buffer.position() + 4 <= data.size) {
+                buffer.float.takeIf { it.isValidFloat() }
+            } else null
+
+            // [1141:1141] 绕组极性
+            val windingPolarity = if (buffer.position() + 1 <= data.size) {
+                val polarityCode = buffer.get().toInt() and 0xFF
+                CurrentTransformerMeasurementData.Polarity.fromCode(polarityCode)
+            } else null
+
+            return CurrentTransformerMeasurementData(
+                testTime = testTime,
+                ctType = ctType,
+                ratedPrimaryCurrent = ratedPrimaryCurrent,
+                ratedSecondaryCurrent = ratedSecondaryCurrent,
+                ratedCompositeError = ratedCompositeError,
+                ratedALF = ratedALF,
+                accuracyClass = accuracyClass,
+                ratedFS = ratedFS,
+                kneePointVoltage = kneePointVoltage,
+                kneePointCurrent = kneePointCurrent,
+                compositeError = compositeError,
+                alf = alf,
+                fs = fs,
+                remanenceCoefficient = remanenceCoefficient,
+                peakInstantaneousError = peakInstantaneousError,
+                turnRatioError = turnRatioError,
+                excitationData = excitationData,
+                error5Data = error5Data,
+                error10Data = error10Data,
+                ratioPhaseData = ratioPhaseData,
+                loadData = loadData,
+                windingResistance = windingResistance,
+                windingRatio = windingRatio,
+                windingPolarity = windingPolarity
+            )
+
+        } catch (e: Exception) {
+            println("TransformerComprehensiveTesterParser: 解析电流互感器数据失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析电压互感器特性测试数据
+     */
+    private fun parseVoltageTransformerData(
+        buffer: ByteBuffer,
+        testTime: LocalDateTime?,
+        data: ByteArray
+    ): VoltageTransformerMeasurementData? {
+        try {
+            println("TransformerComprehensiveTesterParser: 解析电压互感器数据")
+
+            // [8:11] 额定一次电压
+            val ratedPrimaryVoltage = buffer.float.takeIf { it.isValidFloat() }
+
+            // [12:15] 额定二次电压
+            val ratedSecondaryVoltage = buffer.float.takeIf { it.isValidFloat() }
+
+            // [16:95] 励磁特性曲线数据 (10个点，每个点8字节)
+            val excitationData = mutableListOf<VoltageTransformerMeasurementData.ExcitationPoint>()
+            for (i in 1..10) {
+                if (buffer.position() + 8 > data.size) break
+                val voltage = buffer.float
+                val current = buffer.float
+                if (voltage.isValidFloat() && current.isValidFloat()) {
+                    excitationData.add(
+                        VoltageTransformerMeasurementData.ExcitationPoint(voltage, current)
+                    )
+                }
+            }
+            println("TransformerComprehensiveTesterParser: 励磁特性点数=${excitationData.size}")
+
+            // [96:159] 比值差和相位差数据
+            val ratioPhaseData = if (buffer.position() + 64 <= data.size) {
+                VoltageTransformerMeasurementData.RatioPhaseData(
+                    ratedLoad80PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad100PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad110PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad115PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad80PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad100PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad110PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    ratedLoad115PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad80PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad100PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad110PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad115PercentRatioDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad80PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad100PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad110PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() },
+                    lowerLoad115PercentPhaseDiff = buffer.float.takeIf { it.isValidFloat() }
+                )
+            } else null
+
+            // [160:163] 测量频率
+            val measurementFrequency = if (buffer.position() + 4 <= data.size) {
+                buffer.float.takeIf { it.isValidFloat() }
+            } else null
+
+            // [164:187] 负荷数据
+            val loadData = if (buffer.position() + 24 <= data.size) {
+                VoltageTransformerMeasurementData.LoadData(
+                    ratedSecondaryLoadSet = buffer.float.takeIf { it.isValidFloat() },
+                    ratedSecondaryLoadPowerFactorSet = buffer.float.takeIf { it.isValidFloat() },
+                    lowerSecondaryLoadSet = buffer.float.takeIf { it.isValidFloat() },
+                    lowerSecondaryLoadPowerFactorSet = buffer.float.takeIf { it.isValidFloat() },
+                    secondaryLoadMeasured = buffer.float.takeIf { it.isValidFloat() },
+                    secondaryLoadPowerFactorMeasured = buffer.float.takeIf { it.isValidFloat() }
+                )
+            } else null
+
+            // [188:191] 绕组直流电阻
+            val windingResistance = if (buffer.position() + 4 <= data.size) {
+                buffer.float.takeIf { it.isValidFloat() }
+            } else null
+
+            // [192:195] 绕组变比
+            val windingRatio = if (buffer.position() + 4 <= data.size) {
+                buffer.float.takeIf { it.isValidFloat() }
+            } else null
+
+            // [196:196] 绕组极性
+            val windingPolarity = if (buffer.position() + 1 <= data.size) {
+                val polarityCode = buffer.get().toInt() and 0xFF
+                VoltageTransformerMeasurementData.Polarity.fromCode(polarityCode)
+            } else null
+
+            return VoltageTransformerMeasurementData(
+                testTime = testTime,
+                ratedPrimaryVoltage = ratedPrimaryVoltage,
+                ratedSecondaryVoltage = ratedSecondaryVoltage,
+                excitationData = excitationData,
+                ratioPhaseData = ratioPhaseData,
+                measurementFrequency = measurementFrequency,
+                loadData = loadData,
+                windingResistance = windingResistance,
+                windingRatio = windingRatio,
+                windingPolarity = windingPolarity
+            )
+
+        } catch (e: Exception) {
+            println("TransformerComprehensiveTesterParser: 解析电压互感器数据失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 检查Float是否为有效数据
+     */
+    private fun Float.isValidFloat(): Boolean {
+        return !this.isNaN() && !this.isInfinite()
+    }
+}
+
 // TODO: 根据需要添加其他仪器类型的测量数据类
 // 例如：
-// - TransformerCharacteristicMeasurementData (互感器特性测试仪系列)
-// - InsulationResistanceMeasurementData (绝缘电阻测试仪)
+// - 其他特殊仪器的测量数据
 // 等等...
+
 

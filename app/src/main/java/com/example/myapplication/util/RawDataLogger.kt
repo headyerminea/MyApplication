@@ -45,7 +45,13 @@ class RawDataLogger(private val context: Context) {
                     description = description
                 )
             )
-            Log.d(TAG, "记录发送数据: ${data.size}字节 $description")
+            Log.d(TAG, "========== 记录发送数据 ==========")
+            Log.d(TAG, "字节数: ${data.size}")
+            if (description.isNotEmpty()) {
+                Log.d(TAG, "描述: $description")
+            }
+            Log.d(TAG, "HEX: ${data.joinToString(" ") { "%02X".format(it) }}")
+            Log.d(TAG, "====================================")
         }
     }
 
@@ -64,7 +70,13 @@ class RawDataLogger(private val context: Context) {
                     description = description
                 )
             )
-            Log.d(TAG, "记录接收数据: ${data.size}字节 $description")
+            Log.d(TAG, "========== 记录接收数据 ==========")
+            Log.d(TAG, "字节数: ${data.size}")
+            if (description.isNotEmpty()) {
+                Log.d(TAG, "描述: $description")
+            }
+            Log.d(TAG, "HEX: ${data.joinToString(" ") { "%02X".format(it) }}")
+            Log.d(TAG, "====================================")
         }
     }
 
@@ -216,11 +228,11 @@ class RawDataLogger(private val context: Context) {
 
                     when (log.direction) {
                         Direction.SENT, Direction.RECEIVED -> {
-                            writer.write("数据长度: ${log.data.size} 字节\n")
+                            writer.write("原始数据长度: ${log.data.size} 字节\n")
                             writer.write("-" * 80 + "\n")
-                            writer.write("HEX格式:\n${log.toHexString()}\n")
-                            writer.write("-" * 80 + "\n")
-                            writer.write("ASCII格式:\n${log.toAsciiString()}\n")
+                            writer.write("\n原始数据 HEX:\n")
+                            writer.write(log.toHexStringOnly())
+                            writer.write("\n")
                         }
                         Direction.PARSE_EVENT -> {
                             writer.write("解析状态: ${if (log.parseSuccess == true) "✓ 成功" else "✗ 失败"}\n")
@@ -228,17 +240,21 @@ class RawDataLogger(private val context: Context) {
 
                             if (log.parseSuccess == true && log.parseResult != null) {
                                 writer.write("-" * 80 + "\n")
-                                writer.write("解析结果:\n${log.parseResult}\n")
+                                writer.write("\n解析结果:\n")
+                                writer.write(log.parseResult)
+                                writer.write("\n")
                             }
 
                             if (log.parseSuccess == false && log.parseError != null) {
                                 writer.write("-" * 80 + "\n")
-                                writer.write("错误信息:\n${log.parseError}\n")
+                                writer.write("\n错误信息:\n${log.parseError}\n")
                             }
 
                             if (log.data.isNotEmpty()) {
                                 writer.write("-" * 80 + "\n")
-                                writer.write("原始数据 HEX:\n${log.toHexString()}\n")
+                                writer.write("\n原始数据 HEX:\n")
+                                writer.write(log.toHexStringOnly())
+                                writer.write("\n")
                             }
                         }
                         Direction.EVENT -> {
@@ -318,6 +334,17 @@ class RawDataLogger(private val context: Context) {
         val parseResult: String? = null,
         val parseError: String? = null
     ) {
+        /**
+         * 只输出纯HEX，方便复制做单元测试
+         * 一长串连续的HEX字符串，用空格分隔
+         */
+        fun toHexStringOnly(): String {
+            if (data.isEmpty()) return "(无数据)"
+
+            // 一长串HEX，用空格分隔
+            return data.joinToString(" ") { "%02X".format(it) }
+        }
+
         fun toHexString(): String {
             if (data.isEmpty()) return "(无数据)"
 
