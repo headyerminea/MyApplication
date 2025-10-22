@@ -1545,6 +1545,10 @@ data class ArresterResistiveCurrentMeasurementData(
             }
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // 避雷器阻性电流测试仪数据结构复杂，包含多个可选字段
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 /**
@@ -2057,6 +2061,10 @@ data class OnLoadTapChangerMeasurementData(
             }
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // 有载分接开关测试仪数据结构复杂，包含多个可选字段和波形数据
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 /**
@@ -2487,6 +2495,100 @@ data class DielectricLossMeasurementData(
             appendLine("  电流单位: ${currentUnit.displayName} (${currentUnit.symbol})")
         }
     }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 介质损耗测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 试验测量方法 [7:7] 1字节
+            appendLine("试验测量方法: ${testMethod.displayName}")
+            if (rawData.size >= 8) {
+                appendLine("  原始数据: ${rawData.sliceArray(7..7).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 介质损耗 [8:11] 4字节
+            if (testMethod == TestMethod.SELF_EXCITATION) {
+                appendLine("C1介质损耗: $dielectricLoss %")
+            } else {
+                appendLine("介质损耗: $dielectricLoss %")
+            }
+            if (rawData.size >= 12) {
+                appendLine("  原始数据: ${rawData.sliceArray(8..11).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电容量 [12:15] 4字节
+            if (testMethod == TestMethod.SELF_EXCITATION) {
+                appendLine("C1电容量: $capacitance")
+            } else {
+                appendLine("电容量: $capacitance")
+            }
+            if (rawData.size >= 16) {
+                appendLine("  原始数据: ${rawData.sliceArray(12..15).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // C2介质损耗 [16:19] 4字节（仅自激法）
+            c2DielectricLoss?.let {
+                appendLine("C2介质损耗: $it %")
+                if (rawData.size >= 20) {
+                    appendLine("  原始数据: ${rawData.sliceArray(16..19).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // C2电容量 [20:23] 4字节（仅自激法）
+            c2Capacitance?.let {
+                appendLine("C2电容量: $it")
+                if (rawData.size >= 24) {
+                    appendLine("  原始数据: ${rawData.sliceArray(20..23).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 电容量单位 [24:24] 1字节
+            appendLine("电容量单位: ${capacitanceUnit.displayName} (${capacitanceUnit.symbol})")
+            if (rawData.size >= 25) {
+                appendLine("  原始数据: ${rawData.sliceArray(24..24).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 试验电压 [25:28] 4字节
+            appendLine("试验电压: $testVoltage")
+            if (rawData.size >= 29) {
+                appendLine("  原始数据: ${rawData.sliceArray(25..28).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电压单位 [29:29] 1字节
+            appendLine("电压单位: ${voltageUnit.displayName} (${voltageUnit.symbol})")
+            if (rawData.size >= 30) {
+                appendLine("  原始数据: ${rawData.sliceArray(29..29).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 试验电流 [30:33] 4字节
+            appendLine("试验电流: $testCurrent")
+            if (rawData.size >= 34) {
+                appendLine("  原始数据: ${rawData.sliceArray(30..33).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电流单位 [34:34] 1字节
+            appendLine("电流单位: ${currentUnit.displayName} (${currentUnit.symbol})")
+            if (rawData.size >= 35) {
+                appendLine("  原始数据: ${rawData.sliceArray(34..34).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 测试绕组 [35:35] 1字节
+            testWinding?.let {
+                appendLine("测试绕组: ${it.displayName}")
+                if (rawData.size >= 36) {
+                    appendLine("  原始数据: ${rawData.sliceArray(35..35).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -2651,6 +2753,44 @@ data class LoopResistanceMeasurementData(
             appendLine("电阻: $resistance ${resistanceUnit.symbol}")
         }
     }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 回路电阻测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 电流 [7:10] 4字节
+            appendLine("电流: $current ${currentUnit.symbol}")
+            if (rawData.size >= 11) {
+                appendLine("  原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电流单位 [11:11] 1字节
+            appendLine("电流单位: ${currentUnit.symbol}")
+            if (rawData.size >= 12) {
+                appendLine("  原始数据: ${rawData.sliceArray(11..11).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电阻 [12:15] 4字节
+            appendLine("电阻: $resistance ${resistanceUnit.symbol}")
+            if (rawData.size >= 16) {
+                appendLine("  原始数据: ${rawData.sliceArray(12..15).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电阻单位 [16:16] 1字节
+            appendLine("电阻单位: ${resistanceUnit.symbol}")
+            if (rawData.size >= 17) {
+                appendLine("  原始数据: ${rawData.sliceArray(16..16).joinToString(" ") { "%02X".format(it) }}")
+            }
+        }
+    }
 }
 
 /**
@@ -2784,6 +2924,71 @@ data class InsulationResistanceMeasurementData(
             appendLine()
             appendLine("吸收比: $absorptionRatio")
             appendLine("极化指数: $polarizationIndex")
+        }
+    }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 绝缘电阻测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 测试电压 [7:10] 4字节
+            appendLine("测试电压: $testVoltage ${voltageUnit.symbol}")
+            if (rawData.size >= 11) {
+                appendLine("  原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电压单位 [11:11] 1字节
+            appendLine("电压单位: ${voltageUnit.symbol}")
+            if (rawData.size >= 12) {
+                appendLine("  原始数据: ${rawData.sliceArray(11..11).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            appendLine()
+            appendLine("绝缘电阻:")
+
+            // 加压15s [12:15] 4字节
+            appendLine("  加压15s: $resistance15s ${resistanceUnit.symbol}")
+            if (rawData.size >= 16) {
+                appendLine("    原始数据: ${rawData.sliceArray(12..15).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 加压60s [16:19] 4字节
+            appendLine("  加压60s: $resistance60s ${resistanceUnit.symbol}")
+            if (rawData.size >= 20) {
+                appendLine("    原始数据: ${rawData.sliceArray(16..19).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 加压10min [20:23] 4字节
+            appendLine("  加压10min: $resistance10min ${resistanceUnit.symbol}")
+            if (rawData.size >= 24) {
+                appendLine("    原始数据: ${rawData.sliceArray(20..23).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电阻单位 [24:24] 1字节
+            appendLine("电阻单位: ${resistanceUnit.symbol}")
+            if (rawData.size >= 25) {
+                appendLine("  原始数据: ${rawData.sliceArray(24..24).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 吸收比 [25:28] 4字节
+            appendLine("吸收比: $absorptionRatio")
+            if (rawData.size >= 29) {
+                appendLine("  原始数据: ${rawData.sliceArray(25..28).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 极化指数 [29:32] 4字节
+            appendLine("极化指数: $polarizationIndex")
+            if (rawData.size >= 33) {
+                appendLine("  原始数据: ${rawData.sliceArray(29..32).joinToString(" ") { "%02X".format(it) }}")
+            }
         }
     }
 }
@@ -2967,6 +3172,105 @@ data class DcHvGeneratorMeasurementData(
             // 试验维持时间
             if (testDuration != null) {
                 appendLine("试验维持时间: $testDuration ${durationUnit?.symbol ?: ""}")
+            }
+        }
+    }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 直流高压发生器测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+            appendLine()
+
+            // 直流耐压试验数据
+            if (testVoltage != null || testCurrent != null) {
+                appendLine("直流耐压试验:")
+
+                // 试验电压 [7:10] 4字节
+                testVoltage?.let {
+                    appendLine("  试验电压: $it ${testVoltageUnit?.symbol ?: ""}")
+                    if (rawData.size >= 11) {
+                        appendLine("    原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+
+                // 电压单位 [11:11] 1字节
+                testVoltageUnit?.let {
+                    appendLine("  电压单位: ${it.symbol}")
+                    if (rawData.size >= 12) {
+                        appendLine("    原始数据: ${rawData.sliceArray(11..11).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+
+                // 试验电流 [12:15] 4字节
+                testCurrent?.let {
+                    appendLine("  试验电流: $it ${testCurrentUnit?.symbol ?: ""}")
+                    if (rawData.size >= 16) {
+                        appendLine("    原始数据: ${rawData.sliceArray(12..15).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+
+                // 电流单位 [16:16] 1字节
+                testCurrentUnit?.let {
+                    appendLine("  电流单位: ${it.symbol}")
+                    if (rawData.size >= 17) {
+                        appendLine("    原始数据: ${rawData.sliceArray(16..16).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+                appendLine()
+            }
+
+            // 金属氧化物避雷器直流泄漏电流试验数据
+            if (voltage75Percent != null || current75Percent != null) {
+                appendLine("金属氧化物避雷器直流泄漏电流试验:")
+
+                // 75%电压值 [17:20] 4字节
+                voltage75Percent?.let {
+                    appendLine("  75%电压值: $it ${voltage75PercentUnit?.symbol ?: ""}")
+                    if (rawData.size >= 21) {
+                        appendLine("    原始数据: ${rawData.sliceArray(17..20).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+
+                // 75%电压单位 [21:21] 1字节
+                voltage75PercentUnit?.let {
+                    appendLine("  75%电压单位: ${it.symbol}")
+                    if (rawData.size >= 22) {
+                        appendLine("    原始数据: ${rawData.sliceArray(21..21).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+
+                // 75%电流值 [22:25] 4字节
+                current75Percent?.let {
+                    appendLine("  75%电流值: $it ${current75PercentUnit?.symbol ?: ""}")
+                    if (rawData.size >= 26) {
+                        appendLine("    原始数据: ${rawData.sliceArray(22..25).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+
+                // 75%电流单位 [26:26] 1字节
+                current75PercentUnit?.let {
+                    appendLine("  75%电流单位: ${it.symbol}")
+                    if (rawData.size >= 27) {
+                        appendLine("    原始数据: ${rawData.sliceArray(26..26).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+                appendLine()
+            }
+
+            // 试验维持时间
+            if (testDuration != null) {
+                appendLine("试验维持时间: $testDuration ${durationUnit?.symbol ?: ""}")
+                if (rawData.size >= 31) {
+                    appendLine("  原始数据: ${rawData.sliceArray(27..30).joinToString(" ") { "%02X".format(it) }}")
+                }
             }
         }
     }
@@ -3180,6 +3484,10 @@ data class PulseCurrentPartialDischargeMeasurementData(
             preVoltageDuration?.let { appendLine("预加电压时间: $it") }
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // 脉冲电流法局放仪数据结构复杂，包含多个时间点的放电量数据
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 /**
@@ -3386,6 +3694,97 @@ data class DissolvedGasInOilMeasurementData(
             }
         }
     }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 油中溶解气体测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+            appendLine()
+
+            appendLine("气体含量 (${gasUnit.symbol}):")
+
+            // 氢气H2 [7:10] 4字节
+            appendLine("  氢气 H2: $h2")
+            if (rawData.size >= 11) {
+                appendLine("    原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 甲烷CH4 [11:14] 4字节
+            appendLine("  甲烷 CH4: $ch4")
+            if (rawData.size >= 15) {
+                appendLine("    原始数据: ${rawData.sliceArray(11..14).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 乙烯C2H4 [15:18] 4字节
+            appendLine("  乙烯 C2H4: $c2h4")
+            if (rawData.size >= 19) {
+                appendLine("    原始数据: ${rawData.sliceArray(15..18).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 乙烷C2H6 [19:22] 4字节
+            appendLine("  乙烷 C2H6: $c2h6")
+            if (rawData.size >= 23) {
+                appendLine("    原始数据: ${rawData.sliceArray(19..22).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 乙炔C2H2 [23:26] 4字节
+            appendLine("  乙炔 C2H2: $c2h2")
+            if (rawData.size >= 27) {
+                appendLine("    原始数据: ${rawData.sliceArray(23..26).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 一氧化碳CO [27:30] 4字节
+            appendLine("  一氧化碳 CO: $co")
+            if (rawData.size >= 31) {
+                appendLine("    原始数据: ${rawData.sliceArray(27..30).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 二氧化碳CO2 [31:34] 4字节
+            appendLine("  二氧化碳 CO2: $co2")
+            if (rawData.size >= 35) {
+                appendLine("    原始数据: ${rawData.sliceArray(31..34).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 总烃 [35:38] 4字节
+            appendLine("  总烃: $totalHydrocarbon")
+            if (rawData.size >= 39) {
+                appendLine("    原始数据: ${rawData.sliceArray(35..38).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 气体单位 [39:39] 1字节
+            appendLine("气体单位: ${gasUnit.symbol}")
+            if (rawData.size >= 40) {
+                appendLine("  原始数据: ${rawData.sliceArray(39..39).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            if (o2 != null || n2 != null) {
+                appendLine()
+
+                // 氧气O2 [40:43] 4字节（可选）
+                o2?.let {
+                    appendLine("  氧气 O2: $it")
+                    if (rawData.size >= 44) {
+                        appendLine("    原始数据: ${rawData.sliceArray(40..43).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+
+                // 氮气N2 [44:47] 4字节（可选）
+                n2?.let {
+                    appendLine("  氮气 N2: $it")
+                    if (rawData.size >= 48) {
+                        appendLine("    原始数据: ${rawData.sliceArray(44..47).joinToString(" ") { "%02X".format(it) }}")
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -3578,6 +3977,61 @@ data class CapacitanceInductanceMeasurementData(
                 TestType.INDUCTANCE -> {
                     inductance?.let {
                         appendLine("电感值: $it ${inductanceUnit?.symbol ?: ""}")
+                    }
+                }
+                else -> {
+                    appendLine("未知测试类型")
+                }
+            }
+        }
+    }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 电容电感测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 测试类型 [7:7] 1字节
+            appendLine("测试类型: ${testType.displayName}")
+            if (rawData.size >= 8) {
+                appendLine("  原始数据: ${rawData.sliceArray(7..7).joinToString(" ") { "%02X".format(it) }}")
+            }
+            appendLine()
+
+            when (testType) {
+                TestType.CAPACITANCE -> {
+                    capacitance?.let {
+                        appendLine("电容量: $it ${capacitanceUnit?.symbol ?: ""}")
+                        if (rawData.size >= 12) {
+                            appendLine("  原始数据: ${rawData.sliceArray(8..11).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                    capacitanceUnit?.let {
+                        appendLine("电容单位: ${it.symbol}")
+                        if (rawData.size >= 13) {
+                            appendLine("  原始数据: ${rawData.sliceArray(12..12).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                }
+                TestType.INDUCTANCE -> {
+                    inductance?.let {
+                        appendLine("电感值: $it ${inductanceUnit?.symbol ?: ""}")
+                        if (rawData.size >= 12) {
+                            appendLine("  原始数据: ${rawData.sliceArray(8..11).joinToString(" ") { "%02X".format(it) }}")
+                        }
+                    }
+                    inductanceUnit?.let {
+                        appendLine("电感单位: ${it.symbol}")
+                        if (rawData.size >= 13) {
+                            appendLine("  原始数据: ${rawData.sliceArray(12..12).joinToString(" ") { "%02X".format(it) }}")
+                        }
                     }
                 }
                 else -> {
@@ -4063,6 +4517,10 @@ data class HvSwitchMechanicalMeasurementData(
             }
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // 高压开关机械特性测试仪数据结构复杂，包含多个断口数据和波形数据
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 /**
@@ -4647,6 +5105,10 @@ data class WindingDeformationFrequencyResponseMeasurementData(
             appendLine("  曲线2&3: $fullFreqCorrelation23 ${fullFreqCorrelation23Deformation?.let { "(${it.displayName})" } ?: ""}")
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // 绕组变形频率响应测试仪数据结构复杂，包含多条频响曲线和相关系数数据
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 /**
@@ -5084,6 +5546,10 @@ data class WindingDeformationImpedanceMeasurementData(
             }
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // 绕组变形阻抗测试仪数据结构复杂，包含多相数据和可选的三相数据
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 /**
@@ -5380,6 +5846,10 @@ data class RelativeDielectricLossCapacitanceMeasurementData(
             appendLine("作业类型: ${workType.displayName}")
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // 相对介质损耗及电容测试仪数据结构相对简单，但包含多个单位字段
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 /**
@@ -5661,6 +6131,10 @@ data class SF6DetectorMeasurementData(
             appendLine("作业类型: ${workType.displayName}")
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // SF6检测仪数据结构复杂，包含多种可选的分解产物、微水、纯度和环境数据
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 /**
@@ -6115,6 +6589,10 @@ data class CurrentTransformerMeasurementData(
             windingPolarity?.let { appendLine("绕组极性: ${it.displayName}") }
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // 电流互感器特性测试仪数据结构复杂，包含多条曲线数据和比值差相位差数据
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 
@@ -6271,6 +6749,10 @@ data class VoltageTransformerMeasurementData(
             windingPolarity?.let { appendLine("绕组极性: ${it.displayName}") }
         }
     }
+
+    // 使用基类默认实现，显示formatDisplay()的结果
+    // 电压互感器励磁特性测试仪数据结构复杂，包含励磁特性曲线和比值差相位差数据
+    // 详细的字段级原始数据实现可根据需要后续添加
 }
 
 
@@ -6684,6 +7166,53 @@ data class GroundingContinuityResistanceMeasurementData(
             measurementLocation?.let { appendLine("测量位置: $it") }
         }
     }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 接地导通电阻测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 电流 [7:10] 4字节
+            appendLine("电流: $current ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+            if (rawData.size >= 11) {
+                appendLine("  原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电流单位 [11:11] 1字节
+            appendLine("电流单位: ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+            if (rawData.size >= 12) {
+                appendLine("  原始数据: ${rawData.sliceArray(11..11).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电阻 [12:15] 4字节
+            appendLine("电阻: $resistance ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            if (rawData.size >= 16) {
+                appendLine("  原始数据: ${rawData.sliceArray(12..15).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电阻单位 [16:16] 1字节
+            appendLine("电阻单位: ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            if (rawData.size >= 17) {
+                appendLine("  原始数据: ${rawData.sliceArray(16..16).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 测量位置 [17:...] 可变长度字符串
+            measurementLocation?.let {
+                appendLine("测量位置: $it")
+                if (rawData.size > 17) {
+                    val locationBytes = rawData.sliceArray(17 until rawData.size)
+                    appendLine("  原始数据: ${locationBytes.joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -6843,6 +7372,102 @@ data class GroundGridResistanceMeasurementData(
             appendLine("电阻: $resistance ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
             appendLine("电抗: $reactance ${UniversalUnitMapper.getSymbol(reactanceUnit.code)}")
             appendLine("阻抗: $impedance ${UniversalUnitMapper.getSymbol(impedanceUnit.code)}")
+        }
+    }
+
+    override fun formatDisplayWithRawData(rawData: ByteArray): String {
+        return buildString {
+            appendLine("=== 地网电阻测试数据 ===")
+
+            // 测试时间 [0:6] 7字节
+            testTime?.let {
+                appendLine("测试时间: $it")
+                if (rawData.size >= 7) {
+                    appendLine("  原始数据: ${rawData.sliceArray(0..6).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 电压 [7:10] 4字节
+            appendLine("电压: $voltage ${UniversalUnitMapper.getSymbol(voltageUnit.code)}")
+            if (rawData.size >= 11) {
+                appendLine("  原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电压单位 [11:11] 1字节
+            appendLine("电压单位: ${UniversalUnitMapper.getSymbol(voltageUnit.code)}")
+            if (rawData.size >= 12) {
+                appendLine("  原始数据: ${rawData.sliceArray(11..11).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 频率 [12:15] 4字节
+            appendLine("频率: $frequency Hz")
+            if (rawData.size >= 16) {
+                appendLine("  原始数据: ${rawData.sliceArray(12..15).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 正向电流I0 [16:19] 4字节
+            appendLine("正向电流I0: $currentI0 ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+            if (rawData.size >= 20) {
+                appendLine("  原始数据: ${rawData.sliceArray(16..19).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电流单位 [20:20] 1字节
+            appendLine("电流单位: ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+            if (rawData.size >= 21) {
+                appendLine("  原始数据: ${rawData.sliceArray(20..20).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 反向电流I1 [21:24] 4字节（可选）
+            currentI1?.let {
+                appendLine("反向电流I1: $it ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+                if (rawData.size >= 25) {
+                    appendLine("  原始数据: ${rawData.sliceArray(21..24).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 干扰电流I2 [25:28] 4字节（可选）
+            currentI2?.let {
+                appendLine("干扰电流I2: $it ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+                if (rawData.size >= 29) {
+                    appendLine("  原始数据: ${rawData.sliceArray(25..28).joinToString(" ") { "%02X".format(it) }}")
+                }
+            }
+
+            // 电阻 [29:32] 4字节
+            appendLine("电阻: $resistance ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            if (rawData.size >= 33) {
+                appendLine("  原始数据: ${rawData.sliceArray(29..32).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电阻单位 [33:33] 1字节
+            appendLine("电阻单位: ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            if (rawData.size >= 34) {
+                appendLine("  原始数据: ${rawData.sliceArray(33..33).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电抗 [34:37] 4字节
+            appendLine("电抗: $reactance ${UniversalUnitMapper.getSymbol(reactanceUnit.code)}")
+            if (rawData.size >= 38) {
+                appendLine("  原始数据: ${rawData.sliceArray(34..37).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 电抗单位 [38:38] 1字节
+            appendLine("电抗单位: ${UniversalUnitMapper.getSymbol(reactanceUnit.code)}")
+            if (rawData.size >= 39) {
+                appendLine("  原始数据: ${rawData.sliceArray(38..38).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 阻抗 [39:42] 4字节
+            appendLine("阻抗: $impedance ${UniversalUnitMapper.getSymbol(impedanceUnit.code)}")
+            if (rawData.size >= 43) {
+                appendLine("  原始数据: ${rawData.sliceArray(39..42).joinToString(" ") { "%02X".format(it) }}")
+            }
+
+            // 阻抗单位 [43:43] 1字节
+            appendLine("阻抗单位: ${UniversalUnitMapper.getSymbol(impedanceUnit.code)}")
+            if (rawData.size >= 44) {
+                appendLine("  原始数据: ${rawData.sliceArray(43..43).joinToString(" ") { "%02X".format(it) }}")
+            }
         }
     }
 }
