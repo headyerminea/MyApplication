@@ -170,6 +170,14 @@ object MeasurementDataParserFactory {
                 println("MeasurementDataParserFactory: 返回 TransformerComprehensiveTesterParser")
                 TransformerComprehensiveTesterParser()
             }
+            InstrumentType.GROUNDING_CONTINUITY_RESISTANCE_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 GroundingContinuityResistanceTesterParser")
+                GroundingContinuityResistanceTesterParser()
+            }
+            InstrumentType.GROUND_GRID_RESISTANCE_TESTER -> {
+                println("MeasurementDataParserFactory: 返回 GroundGridResistanceTesterParser")
+                GroundGridResistanceTesterParser()
+            }
             // TODO: 后续根据具体设备类型添加专用解析器
             // ...
             else -> {
@@ -6641,6 +6649,358 @@ class TransformerComprehensiveTesterParser : MeasurementDataParser {
      */
     private fun Float.isValidFloat(): Boolean {
         return !this.isNaN() && !this.isInfinite()
+    }
+}
+
+/**
+ * 接地导通电阻测试仪测量数据
+ * 根据表D.13定义
+ */
+data class GroundingContinuityResistanceMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.GROUNDING_CONTINUITY_RESISTANCE_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 电流值和单位
+    val current: Float,
+    val currentUnit: CurrentUnit,
+
+    // 电阻值和单位
+    val resistance: Float,
+    val resistanceUnit: ResistanceUnit,
+
+    // 测量位置描述
+    val measurementLocation: String?
+) : MeasurementData() {
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 接地导通电阻测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("电流: $current ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+            appendLine("电阻: $resistance ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            measurementLocation?.let { appendLine("测量位置: $it") }
+        }
+    }
+}
+
+/**
+ * 接地导通电阻测试仪解析器
+ * 根据表D.13实现
+ */
+class GroundingContinuityResistanceTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("GroundingContinuityResistanceTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：
+            // 7字节时间 + 4字节电流 + 1字节电流单位 + 4字节电阻 + 1字节电阻单位 = 17字节
+            if (data.size < 17) {
+                println("GroundingContinuityResistanceTesterParser: 数据长度不足，需要至少17字节")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("GroundingContinuityResistanceTesterParser: 测试时间=$testTime")
+
+            // [7:10] 电流 4字节 float
+            val current = buffer.float
+            println("GroundingContinuityResistanceTesterParser: 电流=$current")
+
+            // [11:11] 电流单位 1字节
+            val currentUnitCode = buffer.get().toInt() and 0xFF
+            val currentUnit = CurrentUnit.fromCode(currentUnitCode)
+            println("GroundingContinuityResistanceTesterParser: 电流单位代码=0x${currentUnitCode.toString(16)}, 单位=$currentUnit")
+
+            // [12:15] 电阻 4字节 float
+            val resistance = buffer.float
+            println("GroundingContinuityResistanceTesterParser: 电阻=$resistance")
+
+            // [16:16] 电阻单位 1字节
+            val resistanceUnitCode = buffer.get().toInt() and 0xFF
+            val resistanceUnit = ResistanceUnit.fromCode(resistanceUnitCode)
+            println("GroundingContinuityResistanceTesterParser: 电阻单位代码=0x${resistanceUnitCode.toString(16)}, 单位=$resistanceUnit")
+
+            // [17:36] 测量位置 20字节 char（可选）
+            val measurementLocation = if (data.size >= 37) {
+                buffer.position(17)
+                val locationBytes = ByteArray(20)
+                buffer.get(locationBytes)
+                // 转换为字符串，去除填充字符
+                val locationStr = String(locationBytes, Charsets.UTF_8).trim('\u0000', ' ')
+                if (locationStr.isEmpty()) null else locationStr
+            } else {
+                null
+            }
+            println("GroundingContinuityResistanceTesterParser: 测量位置=$measurementLocation")
+
+            // 验证数据有效性
+            if (current.isNaN() || current.isInfinite() ||
+                resistance.isNaN() || resistance.isInfinite()) {
+                println("GroundingContinuityResistanceTesterParser: 数据无效（NaN或Infinite）")
+                return null
+            }
+
+            println("GroundingContinuityResistanceTesterParser: 解析成功")
+            return GroundingContinuityResistanceMeasurementData(
+                instrumentType = InstrumentType.GROUNDING_CONTINUITY_RESISTANCE_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                current = current,
+                currentUnit = currentUnit,
+                resistance = resistance,
+                resistanceUnit = resistanceUnit,
+                measurementLocation = measurementLocation
+            )
+
+        } catch (e: Exception) {
+            println("GroundingContinuityResistanceTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * 地网电阻测试仪测量数据
+ * 根据表D.14定义
+ */
+data class GroundGridResistanceMeasurementData(
+    override val instrumentType: InstrumentType = InstrumentType.GROUND_GRID_RESISTANCE_TESTER,
+    override val timestamp: Long = System.currentTimeMillis(),
+
+    // 测试时间
+    val testTime: LocalDateTime?,
+
+    // 电压值和单位
+    val voltage: Float,
+    val voltageUnit: VoltageUnit,
+
+    // 频率（单位：Hz）
+    val frequency: Float,
+
+    // 电流值和单位
+    val currentI0: Float,        // 正向电流值
+    val currentI1: Float?,       // 反向电流值（可选）
+    val currentI2: Float?,       // 干扰电流值（可选）
+    val currentUnit: CurrentUnit,
+
+    // 电阻值和单位
+    val resistance: Float,
+    val resistanceUnit: ResistanceUnit,
+
+    // 电抗值和单位
+    val reactance: Float,
+    val reactanceUnit: ResistanceUnit,
+
+    // 阻抗值和单位
+    val impedance: Float,
+    val impedanceUnit: ResistanceUnit
+) : MeasurementData() {
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("=== 地网电阻测试数据 ===")
+            testTime?.let { appendLine("测试时间: $it") }
+            appendLine("电压: $voltage ${UniversalUnitMapper.getSymbol(voltageUnit.code)}")
+            appendLine("频率: $frequency Hz")
+            appendLine("正向电流I0: $currentI0 ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+            currentI1?.let { appendLine("反向电流I1: $it ${UniversalUnitMapper.getSymbol(currentUnit.code)}") }
+            currentI2?.let { appendLine("干扰电流I2: $it ${UniversalUnitMapper.getSymbol(currentUnit.code)}") }
+            appendLine("电阻: $resistance ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            appendLine("电抗: $reactance ${UniversalUnitMapper.getSymbol(reactanceUnit.code)}")
+            appendLine("阻抗: $impedance ${UniversalUnitMapper.getSymbol(impedanceUnit.code)}")
+        }
+    }
+}
+
+/**
+ * 地网电阻测试仪解析器
+ * 根据表D.14实现
+ */
+class GroundGridResistanceTesterParser : MeasurementDataParser {
+
+    override fun parse(message: ProtocolMessage): MeasurementData? {
+        try {
+            val data = message.data
+            println("GroundGridResistanceTesterParser: 开始解析，数据长度=${data.size}")
+
+            // 最小数据长度检查：
+            // 7字节时间 + 4字节电压 + 1字节电压单位 + 4字节频率 + 4字节I0 + 1字节电流单位 + 4字节电阻 + 1字节电阻单位 + 4字节电抗 + 1字节电抗单位 + 4字节阻抗 + 1字节阻抗单位 = 36字节
+            // 如果包含I1和I2，则需要 36 + 4 + 4 = 44字节
+            if (data.size < 36) {
+                println("GroundGridResistanceTesterParser: 数据长度不足，需要至少36字节")
+                return null
+            }
+
+            val buffer = ByteBuffer.wrap(data)
+            buffer.order(ByteOrder.LITTLE_ENDIAN)
+
+            // [0:6] 测试时间 7字节
+            val testTime = parseTestTime(buffer)
+            println("GroundGridResistanceTesterParser: 测试时间=$testTime")
+
+            // [7:10] 电压 4字节 float
+            val voltage = buffer.float
+            println("GroundGridResistanceTesterParser: 电压=$voltage")
+
+            // [11:11] 电压单位 1字节
+            val voltageUnitCode = buffer.get().toInt() and 0xFF
+            val voltageUnit = VoltageUnit.fromCode(voltageUnitCode)
+            println("GroundGridResistanceTesterParser: 电压单位代码=0x${voltageUnitCode.toString(16)}, 单位=$voltageUnit")
+
+            // [12:15] 频率 4字节 float
+            val frequency = buffer.float
+            println("GroundGridResistanceTesterParser: 频率=$frequency Hz")
+
+            // [16:19] 正向电流I0 4字节 float
+            val currentI0 = buffer.float
+            println("GroundGridResistanceTesterParser: 正向电流I0=$currentI0")
+
+            // [20:23] 反向电流I1 4字节 float（可选）
+            val currentI1 = if (data.size >= 24) {
+                val i1 = buffer.float
+                if (i1.isNaN() || i1.isInfinite()) null else i1
+            } else {
+                null
+            }
+            println("GroundGridResistanceTesterParser: 反向电流I1=$currentI1")
+
+            // [24:27] 干扰电流I2 4字节 float（可选）
+            val currentI2 = if (data.size >= 28) {
+                val i2 = buffer.float
+                if (i2.isNaN() || i2.isInfinite()) null else i2
+            } else {
+                null
+            }
+            println("GroundGridResistanceTesterParser: 干扰电流I2=$currentI2")
+
+            // [28:28] 电流单位 1字节
+            val currentUnitCode = buffer.get().toInt() and 0xFF
+            val currentUnit = CurrentUnit.fromCode(currentUnitCode)
+            println("GroundGridResistanceTesterParser: 电流单位代码=0x${currentUnitCode.toString(16)}, 单位=$currentUnit")
+
+            // [29:32] 电阻 4字节 float
+            val resistance = buffer.float
+            println("GroundGridResistanceTesterParser: 电阻=$resistance")
+
+            // [33:33] 电阻单位 1字节
+            val resistanceUnitCode = buffer.get().toInt() and 0xFF
+            val resistanceUnit = ResistanceUnit.fromCode(resistanceUnitCode)
+            println("GroundGridResistanceTesterParser: 电阻单位代码=0x${resistanceUnitCode.toString(16)}, 单位=$resistanceUnit")
+
+            // [34:37] 电抗 4字节 float
+            val reactance = buffer.float
+            println("GroundGridResistanceTesterParser: 电抗=$reactance")
+
+            // [38:38] 电抗单位 1字节
+            val reactanceUnitCode = buffer.get().toInt() and 0xFF
+            val reactanceUnit = ResistanceUnit.fromCode(reactanceUnitCode)
+            println("GroundGridResistanceTesterParser: 电抗单位代码=0x${reactanceUnitCode.toString(16)}, 单位=$reactanceUnit")
+
+            // [39:42] 阻抗 4字节 float
+            val impedance = buffer.float
+            println("GroundGridResistanceTesterParser: 阻抗=$impedance")
+
+            // [43:43] 阻抗单位 1字节
+            val impedanceUnitCode = buffer.get().toInt() and 0xFF
+            val impedanceUnit = ResistanceUnit.fromCode(impedanceUnitCode)
+            println("GroundGridResistanceTesterParser: 阻抗单位代码=0x${impedanceUnitCode.toString(16)}, 单位=$impedanceUnit")
+
+            // 验证数据有效性
+            if (voltage.isNaN() || voltage.isInfinite() ||
+                frequency.isNaN() || frequency.isInfinite() ||
+                currentI0.isNaN() || currentI0.isInfinite() ||
+                resistance.isNaN() || resistance.isInfinite() ||
+                reactance.isNaN() || reactance.isInfinite() ||
+                impedance.isNaN() || impedance.isInfinite()) {
+                println("GroundGridResistanceTesterParser: 数据无效（NaN或Infinite）")
+                return null
+            }
+
+            println("GroundGridResistanceTesterParser: 解析成功")
+            return GroundGridResistanceMeasurementData(
+                instrumentType = InstrumentType.GROUND_GRID_RESISTANCE_TESTER,
+                timestamp = System.currentTimeMillis(),
+                testTime = testTime,
+                voltage = voltage,
+                voltageUnit = voltageUnit,
+                frequency = frequency,
+                currentI0 = currentI0,
+                currentI1 = currentI1,
+                currentI2 = currentI2,
+                currentUnit = currentUnit,
+                resistance = resistance,
+                resistanceUnit = resistanceUnit,
+                reactance = reactance,
+                reactanceUnit = reactanceUnit,
+                impedance = impedance,
+                impedanceUnit = impedanceUnit
+            )
+
+        } catch (e: Exception) {
+            println("GroundGridResistanceTesterParser: 解析失败 - ${e.message}")
+            e.printStackTrace()
+            return null
+        }
+    }
+
+    /**
+     * 解析测试时间
+     * [0:6] 年(2byte) 月(1byte) 日(1byte) 时(1byte) 分(1byte) 秒(1byte)
+     */
+    private fun parseTestTime(buffer: ByteBuffer): LocalDateTime? {
+        return try {
+            val year = buffer.short.toInt() and 0xFFFF
+            val month = buffer.get().toInt() and 0xFF
+            val day = buffer.get().toInt() and 0xFF
+            val hour = buffer.get().toInt() and 0xFF
+            val minute = buffer.get().toInt() and 0xFF
+            val second = buffer.get().toInt() and 0xFF
+
+            // 验证时间有效性
+            if (year in 2000..2100 && month in 1..12 && day in 1..31 &&
+                hour in 0..23 && minute in 0..59 && second in 0..59) {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 }
 

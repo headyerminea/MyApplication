@@ -20,11 +20,35 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 启用代码混淆和优化
+            isMinifyEnabled = true
+            // 启用资源压缩
+            isShrinkResources = true
+            // 指定 ProGuard 配置文件
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // 使用 debug 签名，方便测试混淆效果
+            // 正式发布时需要配置正式的签名
+            signingConfig = signingConfigs.getByName("debug")
+        }
+
+        // 可选：创建一个用于测试混淆的构建类型
+        create("staging") {
+            initWith(getByName("release"))
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // 使用与 release 相同的混淆配置
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            // 可以使用不同的应用 ID 后缀，方便与 release 版本共存
+            applicationIdSuffix = ".staging"
+            versionNameSuffix = "-staging"
+            // 使用 debug 签名
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
