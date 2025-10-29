@@ -1,5 +1,6 @@
 package com.example.myapplication.security
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.provider.Settings
 import java.security.MessageDigest
@@ -21,10 +22,10 @@ object DeviceAuthenticator {
      */
     private val AUTHORIZED_DEVICE_HASHES = setOf(
         // 将测试设备的 Android ID 哈希值添加到这里
-         "b1718ee5ed2ed073d88da59113256ee73b9daeb60b066968f87ea4f0d24a667a",  // 汪平跃的研发机
-        "84dae901594e9520dcf62315f382d71d1430d7a8470019b01ce55114e27fca8d", // 杨磊
-        "84843483e746900e074a1f7c9587fdcae57b53a9166a55d2f04f7c24401fb97d" //白佳龙
-        // "xyz789uvw012...",  // 测试设备2
+        "b1718ee5ed2ed073d88da59113256ee73b9daeb60b066968f87ea4f0d24a667a",  // 汪平跃的研发机
+        "84dae901594e9520dcf62315f382d71d1430d7a8470019b01ce55114e27fca8d",  // 杨磊
+        "84843483e746900e074a1f7c9587fdcae57b53a9166a55d2f04f7c24401fb97d",   //白佳龙
+        "0d0ced66985c2bba45c4e04dda69c4b32b50c484cc6a50ac85288f063c278c32" // 山西送试验人员
     )
     
     /**
@@ -59,6 +60,7 @@ object DeviceAuthenticator {
      * @param context 上下文
      * @return Android ID 字符串
      */
+    @SuppressLint("HardwareIds")
     fun getAndroidId(context: Context): String {
         return try {
             Settings.Secure.getString(

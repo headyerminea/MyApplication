@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.myapplication.bluetooth.BluetoothManager
 import com.example.myapplication.model.*
+import com.example.myapplication.parser.DcHvGeneratorMeasurementData
 import com.example.myapplication.parser.DcResistanceMeasurementData
+import com.example.myapplication.parser.InsulationResistanceMeasurementData
 import com.example.myapplication.parser.MeasurementData
 import com.example.myapplication.parser.MeasurementDataParserFactory
 import com.example.myapplication.parser.RawMeasurementData
@@ -166,8 +168,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // 根据设备类型解析数据
                 rawDataLogger.logEvent("开始解析测量数据，仪器类型: ${basicInfo.instrumentType?.displayName ?: "未知"}")
 
-                val parser = MeasurementDataParserFactory.getParser(basicInfo.instrumentType)
-                val parsedData = try {
+                // 首先尝试使用基础信息中的仪器类型解析
+                var parser = MeasurementDataParserFactory.getParser(basicInfo.instrumentType)
+                var parsedData = try {
                     parser.parse(message)
                 } catch (e: Exception) {
                     rawDataLogger.logParseEvent(
@@ -180,7 +183,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     throw e
                 }
 
-                // 记录解析成功
+                // 记录解析结果
                 val resultInfo = buildString {
                     appendLine("仪器类型: ${basicInfo.instrumentType?.displayName ?: "未知"}")
                     when (parsedData) {
@@ -203,6 +206,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             appendLine("组别: ${parsedData.groupNumber}")
                             appendLine("极性: ${parsedData.polarity.displayName}")
                             appendLine("分接数量: ${parsedData.tapPositions.size}")
+                        }
+                        is DcHvGeneratorMeasurementData -> {
+                            appendLine("数据类型: 直流高压发生器测试")
+                            parsedData.testVoltage?.let { appendLine("试验电压: $it ${parsedData.testVoltageUnit?.symbol ?: ""}") }
+                            parsedData.testCurrent?.let { appendLine("试验电流: $it ${parsedData.testCurrentUnit?.symbol ?: ""}") }
+                            parsedData.voltage75Percent?.let { appendLine("75%电压值: $it ${parsedData.voltage75PercentUnit?.symbol ?: ""}") }
+                            parsedData.current75Percent?.let { appendLine("75%电流值: $it ${parsedData.current75PercentUnit?.symbol ?: ""}") }
+                        }
+                        is InsulationResistanceMeasurementData -> {
+                            appendLine("数据类型: 绝缘电阻测试")
+                            appendLine("测试电压: ${parsedData.testVoltage} ${parsedData.voltageUnit.symbol}")
+                            appendLine("加压15s绝缘电阻: ${parsedData.resistance15s} ${parsedData.resistanceUnit.symbol}")
+                            appendLine("加压60s绝缘电阻: ${parsedData.resistance60s} ${parsedData.resistanceUnit.symbol}")
+                            appendLine("加压10min绝缘电阻: ${parsedData.resistance10min} ${parsedData.resistanceUnit.symbol}")
                         }
                         else -> {
                             appendLine("数据类型: ${parsedData?.javaClass?.simpleName}")

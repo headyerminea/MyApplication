@@ -6,6 +6,92 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.LocalDateTime
 
+// ============================================================================
+// 辅助函数：处理未填写字段（全f）
+// ============================================================================
+
+/**
+ * 检查Float值是否为未填写状态（0xFFFFFFFF转换为Float后是NaN）
+ * @param value Float值
+ * @return 如果是未填写状态返回"未填写"，否则返回格式化后的数值
+ */
+fun formatFloatValue(value: Float?): String {
+    return when {
+        value == null -> "未填写"
+        value.isNaN() || value.isInfinite() -> "未填写"
+        else -> String.format("%.6f", value).trimEnd('0').trimEnd('.')
+    }
+}
+
+/**
+ * 检查Int值是否为未填写状态（0xFF或0xFFFF或0xFFFFFFFF）
+ * @param value Int值
+ * @param byteCount 字节数（1、2或4）
+ * @return 如果是未填写状态返回"未填写"，否则返回数值字符串
+ */
+fun formatIntValue(value: Int?, byteCount: Int = 4): String {
+    return when {
+        value == null -> "未填写"
+        byteCount == 1 && value == 0xFF -> "未填写"
+        byteCount == 2 && value == 0xFFFF -> "未填写"
+        byteCount == 4 && value == 0xFFFFFFFF.toInt() -> "未填写"
+        else -> value.toString()
+    }
+}
+
+/**
+ * 检查Byte值是否为未填写状态（0xFF）
+ * @param value Byte值
+ * @return 如果是未填写状态返回"未填写"，否则返回数值字符串
+ */
+fun formatByteValue(value: Int?): String {
+    return when {
+        value == null -> "未填写"
+        value == 0xFF -> "未填写"
+        else -> value.toString()
+    }
+}
+
+/**
+ * 检查Float值是否为有效值（非NaN、非Infinite、非全f）
+ * @param value Float值
+ * @return 如果是有效值返回true
+ */
+fun isValidFloat(value: Float?): Boolean {
+    return value != null && !value.isNaN() && !value.isInfinite()
+}
+
+/**
+ * 规范化Float值，消除浮点数精度误差
+ * 例如：12.000002 -> 12.0, 5.0999999 -> 5.1
+ * @param value Float值（可为null）
+ * @param decimalPlaces 保留的小数位数，默认6位
+ * @return 规范化后的Float值，如果输入为null则返回null
+ */
+fun normalizeFloat(value: Float?, decimalPlaces: Int = 6): Float? {
+    if (value == null || value.isNaN() || value.isInfinite()) return value
+
+    // 使用四舍五入到指定小数位数来消除精度误差
+    val multiplier = Math.pow(10.0, decimalPlaces.toDouble())
+    return (Math.round(value * multiplier) / multiplier).toFloat()
+}
+
+/**
+ * 检查Int值是否为有效值（非全f）
+ * @param value Int值
+ * @param byteCount 字节数（1、2或4）
+ * @return 如果是有效值返回true
+ */
+fun isValidInt(value: Int?, byteCount: Int = 4): Boolean {
+    return when {
+        value == null -> false
+        byteCount == 1 && value == 0xFF -> false
+        byteCount == 2 && value == 0xFFFF -> false
+        byteCount == 4 && value == 0xFFFFFFFF.toInt() -> false
+        else -> true
+    }
+}
+
 /**
  * 测量数据解析器接口
  * 根据不同的仪器类型解析测量数据
@@ -38,6 +124,56 @@ sealed class MeasurementData {
     open fun formatDisplayWithRawData(rawData: ByteArray): String {
         // 默认实现：只显示解析结果，不显示原始数据
         return formatDisplay()
+    }
+}
+
+/**
+ * 解析失败的数据
+ * 用于显示解析失败的原因
+ */
+data class ParseFailedMeasurementData(
+    override val instrumentType: InstrumentType,
+    override val timestamp: Long = System.currentTimeMillis(),
+    val rawData: ByteArray,
+    val errorMessage: String
+) : MeasurementData() {
+
+    override fun formatDisplay(): String {
+        return buildString {
+            appendLine("❌ 解析失败 ❌")
+            appendLine("仪器类型: ${instrumentType.displayName}")
+            appendLine("失败原因: $errorMessage")
+            appendLine("数据长度: ${rawData.size} 字节")
+            appendLine("\n原始数据 (HEX):")
+            // 只显示前200字节
+            val displayData = if (rawData.size > 200) rawData.take(200) else rawData.toList()
+            appendLine(displayData.joinToString(" ") { "%02X".format(it) })
+            if (rawData.size > 200) {
+                appendLine("... (还有 ${rawData.size - 200} 字节)")
+            }
+        }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (javaClass != other?.javaClass) return false
+
+        other as ParseFailedMeasurementData
+
+        if (instrumentType != other.instrumentType) return false
+        if (timestamp != other.timestamp) return false
+        if (!rawData.contentEquals(other.rawData)) return false
+        if (errorMessage != other.errorMessage) return false
+
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = instrumentType.hashCode()
+        result = 31 * result + timestamp.hashCode()
+        result = 31 * result + rawData.contentHashCode()
+        result = 31 * result + errorMessage.hashCode()
+        return result
     }
 }
 
@@ -145,7 +281,8 @@ object MeasurementDataParserFactory {
             InstrumentType.SF6_DECOMPOSITION_PRODUCT_DETECTOR,
             InstrumentType.SF6_MOISTURE_PURITY_DETECTOR,
             InstrumentType.SF6_MOISTURE_DECOMPOSITION_DETECTOR,
-            InstrumentType.SF6_PURITY_DECOMPOSITION_DETECTOR -> {
+            InstrumentType.SF6_PURITY_DECOMPOSITION_DETECTOR,
+            InstrumentType.SF6_DENSITY_RELAY_TESTER -> {
                 println("MeasurementDataParserFactory: 返回 SF6DetectorParser")
                 SF6DetectorParser()
             }
@@ -729,13 +866,13 @@ data class DcResistanceMeasurementData(
             tapPositions.forEach { tap ->
                 appendLine("分接 ${tap.position}:")
                 tap.anAbResistance?.let {
-                    appendLine("  AN/AB: $it ${resistanceUnit.symbol}")
+                    appendLine("  AN/AB: ${formatFloatValue(it)} ${resistanceUnit.symbol}")
                 }
                 tap.bnBcResistance?.let {
-                    appendLine("  BN/BC: $it ${resistanceUnit.symbol}")
+                    appendLine("  BN/BC: ${formatFloatValue(it)} ${resistanceUnit.symbol}")
                 }
                 tap.cnCaResistance?.let {
-                    appendLine("  CN/CA: $it ${resistanceUnit.symbol}")
+                    appendLine("  CN/CA: ${formatFloatValue(it)} ${resistanceUnit.symbol}")
                 }
             }
         }
@@ -754,7 +891,7 @@ data class DcResistanceMeasurementData(
             }
 
             // 电流 [7:10] 4字节
-            appendLine("电流: $current")
+            appendLine("电流: ${formatFloatValue(current)}")
             if (rawData.size >= 11) {
                 appendLine("  原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
             }
@@ -786,19 +923,19 @@ data class DcResistanceMeasurementData(
                 val tapStartPos = 12 + (tap.position - 1) * 12
 
                 tap.anAbResistance?.let {
-                    appendLine("  AN/AB: $it ${resistanceUnit.symbol}")
+                    appendLine("  AN/AB: ${formatFloatValue(it)} ${resistanceUnit.symbol}")
                     if (rawData.size >= tapStartPos + 4) {
                         appendLine("    原始数据: ${rawData.sliceArray(tapStartPos until tapStartPos + 4).joinToString(" ") { "%02X".format(it) }}")
                     }
                 }
                 tap.bnBcResistance?.let {
-                    appendLine("  BN/BC: $it ${resistanceUnit.symbol}")
+                    appendLine("  BN/BC: ${formatFloatValue(it)} ${resistanceUnit.symbol}")
                     if (rawData.size >= tapStartPos + 8) {
                         appendLine("    原始数据: ${rawData.sliceArray(tapStartPos + 4 until tapStartPos + 8).joinToString(" ") { "%02X".format(it) }}")
                     }
                 }
                 tap.cnCaResistance?.let {
-                    appendLine("  CN/CA: $it ${resistanceUnit.symbol}")
+                    appendLine("  CN/CA: ${formatFloatValue(it)} ${resistanceUnit.symbol}")
                     if (rawData.size >= tapStartPos + 12) {
                         appendLine("    原始数据: ${rawData.sliceArray(tapStartPos + 8 until tapStartPos + 12).joinToString(" ") { "%02X".format(it) }}")
                     }
@@ -1730,57 +1867,57 @@ class ArresterResistiveCurrentTesterParser : MeasurementDataParser {
             }
 
             // 构建相数据
-            val phaseA = if (!aIx.isNaN() || !aIrp.isNaN() || !aIr.isNaN()) {
+            val phaseA = if (isValidFloat(aIx) || isValidFloat(aIrp) || isValidFloat(aIr)) {
                 ArresterResistiveCurrentMeasurementData.PhaseData(
-                    ix = if (aIx.isNaN() || aIx.isInfinite()) null else aIx,
-                    irp = if (aIrp.isNaN() || aIrp.isInfinite()) null else aIrp,
-                    ir = if (aIr.isNaN() || aIr.isInfinite()) null else aIr,
-                    phaseAngle = if (aPhaseAngle.isNaN() || aPhaseAngle.isInfinite()) null else aPhaseAngle,
-                    compensationAngle = if (aCompensationAngle == null || aCompensationAngle.isNaN() || aCompensationAngle.isInfinite()) null else aCompensationAngle,
-                    ixp = if (aIxp == null || aIxp.isNaN() || aIxp.isInfinite()) null else aIxp,
-                    ir1 = if (aIr1 == null || aIr1.isNaN() || aIr1.isInfinite()) null else aIr1,
-                    ir1p = if (aIr1p == null || aIr1p.isNaN() || aIr1p.isInfinite()) null else aIr1p,
-                    ir3 = if (aIr3 == null || aIr3.isNaN() || aIr3.isInfinite()) null else aIr3,
-                    ir3p = if (aIr3p == null || aIr3p.isNaN() || aIr3p.isInfinite()) null else aIr3p,
-                    ic = if (aIc == null || aIc.isNaN() || aIc.isInfinite()) null else aIc,
-                    referenceVoltage = if (aReferenceVoltage == null || aReferenceVoltage.isNaN() || aReferenceVoltage.isInfinite()) null else aReferenceVoltage,
-                    activePower = if (aActivePower == null || aActivePower.isNaN() || aActivePower.isInfinite()) null else aActivePower
+                    ix = if (isValidFloat(aIx)) aIx else null,
+                    irp = if (isValidFloat(aIrp)) aIrp else null,
+                    ir = if (isValidFloat(aIr)) aIr else null,
+                    phaseAngle = if (isValidFloat(aPhaseAngle)) aPhaseAngle else null,
+                    compensationAngle = if (isValidFloat(aCompensationAngle)) aCompensationAngle else null,
+                    ixp = if (isValidFloat(aIxp)) aIxp else null,
+                    ir1 = if (isValidFloat(aIr1)) aIr1 else null,
+                    ir1p = if (isValidFloat(aIr1p)) aIr1p else null,
+                    ir3 = if (isValidFloat(aIr3)) aIr3 else null,
+                    ir3p = if (isValidFloat(aIr3p)) aIr3p else null,
+                    ic = if (isValidFloat(aIc)) aIc else null,
+                    referenceVoltage = if (isValidFloat(aReferenceVoltage)) aReferenceVoltage else null,
+                    activePower = if (isValidFloat(aActivePower)) aActivePower else null
                 )
             } else null
 
-            val phaseB = if (!bIx.isNaN() || !bIrp.isNaN() || !bIr.isNaN()) {
+            val phaseB = if (isValidFloat(bIx) || isValidFloat(bIrp) || isValidFloat(bIr)) {
                 ArresterResistiveCurrentMeasurementData.PhaseData(
-                    ix = if (bIx.isNaN() || bIx.isInfinite()) null else bIx,
-                    irp = if (bIrp.isNaN() || bIrp.isInfinite()) null else bIrp,
-                    ir = if (bIr.isNaN() || bIr.isInfinite()) null else bIr,
-                    phaseAngle = if (bPhaseAngle.isNaN() || bPhaseAngle.isInfinite()) null else bPhaseAngle,
-                    compensationAngle = if (bCompensationAngle == null || bCompensationAngle.isNaN() || bCompensationAngle.isInfinite()) null else bCompensationAngle,
-                    ixp = if (bIxp == null || bIxp.isNaN() || bIxp.isInfinite()) null else bIxp,
-                    ir1 = if (bIr1 == null || bIr1.isNaN() || bIr1.isInfinite()) null else bIr1,
-                    ir1p = if (bIr1p == null || bIr1p.isNaN() || bIr1p.isInfinite()) null else bIr1p,
-                    ir3 = if (bIr3 == null || bIr3.isNaN() || bIr3.isInfinite()) null else bIr3,
-                    ir3p = if (bIr3p == null || bIr3p.isNaN() || bIr3p.isInfinite()) null else bIr3p,
-                    ic = if (bIc == null || bIc.isNaN() || bIc.isInfinite()) null else bIc,
-                    referenceVoltage = if (bReferenceVoltage == null || bReferenceVoltage.isNaN() || bReferenceVoltage.isInfinite()) null else bReferenceVoltage,
-                    activePower = if (bActivePower == null || bActivePower.isNaN() || bActivePower.isInfinite()) null else bActivePower
+                    ix = if (isValidFloat(bIx)) bIx else null,
+                    irp = if (isValidFloat(bIrp)) bIrp else null,
+                    ir = if (isValidFloat(bIr)) bIr else null,
+                    phaseAngle = if (isValidFloat(bPhaseAngle)) bPhaseAngle else null,
+                    compensationAngle = if (isValidFloat(bCompensationAngle)) bCompensationAngle else null,
+                    ixp = if (isValidFloat(bIxp)) bIxp else null,
+                    ir1 = if (isValidFloat(bIr1)) bIr1 else null,
+                    ir1p = if (isValidFloat(bIr1p)) bIr1p else null,
+                    ir3 = if (isValidFloat(bIr3)) bIr3 else null,
+                    ir3p = if (isValidFloat(bIr3p)) bIr3p else null,
+                    ic = if (isValidFloat(bIc)) bIc else null,
+                    referenceVoltage = if (isValidFloat(bReferenceVoltage)) bReferenceVoltage else null,
+                    activePower = if (isValidFloat(bActivePower)) bActivePower else null
                 )
             } else null
 
-            val phaseC = if (!cIx.isNaN() || !cIrp.isNaN() || !cIr.isNaN()) {
+            val phaseC = if (isValidFloat(cIx) || isValidFloat(cIrp) || isValidFloat(cIr)) {
                 ArresterResistiveCurrentMeasurementData.PhaseData(
-                    ix = if (cIx.isNaN() || cIx.isInfinite()) null else cIx,
-                    irp = if (cIrp.isNaN() || cIrp.isInfinite()) null else cIrp,
-                    ir = if (cIr.isNaN() || cIr.isInfinite()) null else cIr,
-                    phaseAngle = if (cPhaseAngle.isNaN() || cPhaseAngle.isInfinite()) null else cPhaseAngle,
-                    compensationAngle = if (cCompensationAngle == null || cCompensationAngle.isNaN() || cCompensationAngle.isInfinite()) null else cCompensationAngle,
-                    ixp = if (cIxp == null || cIxp.isNaN() || cIxp.isInfinite()) null else cIxp,
-                    ir1 = if (cIr1 == null || cIr1.isNaN() || cIr1.isInfinite()) null else cIr1,
-                    ir1p = if (cIr1p == null || cIr1p.isNaN() || cIr1p.isInfinite()) null else cIr1p,
-                    ir3 = if (cIr3 == null || cIr3.isNaN() || cIr3.isInfinite()) null else cIr3,
-                    ir3p = if (cIr3p == null || cIr3p.isNaN() || cIr3p.isInfinite()) null else cIr3p,
-                    ic = if (cIc == null || cIc.isNaN() || cIc.isInfinite()) null else cIc,
-                    referenceVoltage = if (cReferenceVoltage == null || cReferenceVoltage.isNaN() || cReferenceVoltage.isInfinite()) null else cReferenceVoltage,
-                    activePower = if (cActivePower == null || cActivePower.isNaN() || cActivePower.isInfinite()) null else cActivePower
+                    ix = if (isValidFloat(cIx)) cIx else null,
+                    irp = if (isValidFloat(cIrp)) cIrp else null,
+                    ir = if (isValidFloat(cIr)) cIr else null,
+                    phaseAngle = if (isValidFloat(cPhaseAngle)) cPhaseAngle else null,
+                    compensationAngle = if (isValidFloat(cCompensationAngle)) cCompensationAngle else null,
+                    ixp = if (isValidFloat(cIxp)) cIxp else null,
+                    ir1 = if (isValidFloat(cIr1)) cIr1 else null,
+                    ir1p = if (isValidFloat(cIr1p)) cIr1p else null,
+                    ir3 = if (isValidFloat(cIr3)) cIr3 else null,
+                    ir3p = if (isValidFloat(cIr3p)) cIr3p else null,
+                    ic = if (isValidFloat(cIc)) cIc else null,
+                    referenceVoltage = if (isValidFloat(cReferenceVoltage)) cReferenceVoltage else null,
+                    activePower = if (isValidFloat(cActivePower)) cActivePower else null
                 )
             } else null
 
@@ -2179,7 +2316,8 @@ class OnLoadTapChangerTesterParser : MeasurementDataParser {
 
             if (waveformPointCount > 0) {
                 // [97:100] 时间步长△t
-                timeStep = buffer.float
+                val timeStepValue = buffer.float
+                timeStep = if (isValidFloat(timeStepValue)) timeStepValue else null
 
                 // [101:101] 时间步长单位
                 val timeStepUnitCode = buffer.get().toInt() and 0xFF
@@ -2188,19 +2326,28 @@ class OnLoadTapChangerTesterParser : MeasurementDataParser {
                 // [102:(101+4*N)] A相过渡波形数据序列
                 phaseAWaveformData = mutableListOf()
                 for (i in 0 until waveformPointCount) {
-                    phaseAWaveformData.add(buffer.float)
+                    val value = buffer.float
+                    if (isValidFloat(value)) {
+                        phaseAWaveformData.add(value)
+                    }
                 }
 
                 // [102+4*N:(101+8*N)] B相过渡波形数据序列
                 phaseBWaveformData = mutableListOf()
                 for (i in 0 until waveformPointCount) {
-                    phaseBWaveformData.add(buffer.float)
+                    val value = buffer.float
+                    if (isValidFloat(value)) {
+                        phaseBWaveformData.add(value)
+                    }
                 }
 
                 // [102+8*N:(101+12*N)] C相过渡波形数据序列
                 phaseCWaveformData = mutableListOf()
                 for (i in 0 until waveformPointCount) {
-                    phaseCWaveformData.add(buffer.float)
+                    val value = buffer.float
+                    if (isValidFloat(value)) {
+                        phaseCWaveformData.add(value)
+                    }
                 }
 
                 // [102+12*N:102+12*N] 过渡波形数据单位
@@ -2293,32 +2440,32 @@ class OnLoadTapChangerTesterParser : MeasurementDataParser {
                 timestamp = System.currentTimeMillis(),
                 testTime = testTime,
                 testType = testType,
-                phaseATransitionTime1 = if (phaseATransitionTime1.isValidFloat()) phaseATransitionTime1 else null,
-                phaseBTransitionTime1 = if (phaseBTransitionTime1.isValidFloat()) phaseBTransitionTime1 else null,
-                phaseCTransitionTime1 = if (phaseCTransitionTime1.isValidFloat()) phaseCTransitionTime1 else null,
-                phaseATransitionTime2 = if (phaseATransitionTime2.isValidFloat()) phaseATransitionTime2 else null,
-                phaseBTransitionTime2 = if (phaseBTransitionTime2.isValidFloat()) phaseBTransitionTime2 else null,
-                phaseCTransitionTime2 = if (phaseCTransitionTime2.isValidFloat()) phaseCTransitionTime2 else null,
-                phaseATransitionTime3 = if (phaseATransitionTime3.isValidFloat()) phaseATransitionTime3 else null,
-                phaseBTransitionTime3 = if (phaseBTransitionTime3.isValidFloat()) phaseBTransitionTime3 else null,
-                phaseCTransitionTime3 = if (phaseCTransitionTime3.isValidFloat()) phaseCTransitionTime3 else null,
+                phaseATransitionTime1 = if (isValidFloat(phaseATransitionTime1)) phaseATransitionTime1 else null,
+                phaseBTransitionTime1 = if (isValidFloat(phaseBTransitionTime1)) phaseBTransitionTime1 else null,
+                phaseCTransitionTime1 = if (isValidFloat(phaseCTransitionTime1)) phaseCTransitionTime1 else null,
+                phaseATransitionTime2 = if (isValidFloat(phaseATransitionTime2)) phaseATransitionTime2 else null,
+                phaseBTransitionTime2 = if (isValidFloat(phaseBTransitionTime2)) phaseBTransitionTime2 else null,
+                phaseCTransitionTime2 = if (isValidFloat(phaseCTransitionTime2)) phaseCTransitionTime2 else null,
+                phaseATransitionTime3 = if (isValidFloat(phaseATransitionTime3)) phaseATransitionTime3 else null,
+                phaseBTransitionTime3 = if (isValidFloat(phaseBTransitionTime3)) phaseBTransitionTime3 else null,
+                phaseCTransitionTime3 = if (isValidFloat(phaseCTransitionTime3)) phaseCTransitionTime3 else null,
                 timeUnit = timeUnit,
                 phaseATransitionResistance1 = phaseATransitionResistance1,
-                phaseATransitionResistance2 = if (phaseATransitionResistance2.isValidFloat()) phaseATransitionResistance2 else null,
-                phaseABridgeResistance = if (phaseABridgeResistance.isValidFloat()) phaseABridgeResistance else null,
+                phaseATransitionResistance2 = if (isValidFloat(phaseATransitionResistance2)) phaseATransitionResistance2 else null,
+                phaseABridgeResistance = if (isValidFloat(phaseABridgeResistance)) phaseABridgeResistance else null,
                 phaseBTransitionResistance1 = phaseBTransitionResistance1,
-                phaseBTransitionResistance2 = if (phaseBTransitionResistance2.isValidFloat()) phaseBTransitionResistance2 else null,
-                phaseBBridgeResistance = if (phaseBBridgeResistance.isValidFloat()) phaseBBridgeResistance else null,
+                phaseBTransitionResistance2 = if (isValidFloat(phaseBTransitionResistance2)) phaseBTransitionResistance2 else null,
+                phaseBBridgeResistance = if (isValidFloat(phaseBBridgeResistance)) phaseBBridgeResistance else null,
                 phaseCTransitionResistance1 = phaseCTransitionResistance1,
-                phaseCTransitionResistance2 = if (phaseCTransitionResistance2.isValidFloat()) phaseCTransitionResistance2 else null,
-                phaseCBridgeResistance = if (phaseCBridgeResistance.isValidFloat()) phaseCBridgeResistance else null,
+                phaseCTransitionResistance2 = if (isValidFloat(phaseCTransitionResistance2)) phaseCTransitionResistance2 else null,
+                phaseCBridgeResistance = if (isValidFloat(phaseCBridgeResistance)) phaseCBridgeResistance else null,
                 transitionResistanceUnit = transitionResistanceUnit,
                 bridgeResistanceUnit = bridgeResistanceUnit,
                 waveformPointCount = waveformPointCount,
                 currentValue = currentValue,
                 currentUnit = currentUnit,
-                threePhaseAsyncTime = if (threePhaseAsyncTime.isValidFloat()) threePhaseAsyncTime else null,
-                threePhaseAsyncTimeUnit = if (threePhaseAsyncTime.isValidFloat()) threePhaseAsyncTimeUnit else null,
+                threePhaseAsyncTime = if (isValidFloat(threePhaseAsyncTime)) threePhaseAsyncTime else null,
+                threePhaseAsyncTimeUnit = if (isValidFloat(threePhaseAsyncTime)) threePhaseAsyncTimeUnit else null,
                 timeStep = timeStep,
                 timeStepUnit = timeStepUnit,
                 phaseAWaveformData = phaseAWaveformData,
@@ -2328,21 +2475,21 @@ class OnLoadTapChangerTesterParser : MeasurementDataParser {
                 phaseASwitchingTime = phaseASwitchingTime,
                 phaseBSwitchingTime = phaseBSwitchingTime,
                 phaseCSwitchingTime = phaseCSwitchingTime,
-                phaseATransitionResistance3 = if (phaseATransitionResistance3?.isValidFloat() == true) phaseATransitionResistance3 else null,
-                phaseATransitionResistance4 = if (phaseATransitionResistance4?.isValidFloat() == true) phaseATransitionResistance4 else null,
-                phaseBTransitionResistance3 = if (phaseBTransitionResistance3?.isValidFloat() == true) phaseBTransitionResistance3 else null,
-                phaseBTransitionResistance4 = if (phaseBTransitionResistance4?.isValidFloat() == true) phaseBTransitionResistance4 else null,
-                phaseCTransitionResistance3 = if (phaseCTransitionResistance3?.isValidFloat() == true) phaseCTransitionResistance3 else null,
-                phaseCTransitionResistance4 = if (phaseCTransitionResistance4?.isValidFloat() == true) phaseCTransitionResistance4 else null,
-                phaseASwitchTime1 = if (phaseASwitchTime1?.isValidFloat() == true) phaseASwitchTime1 else null,
-                phaseASwitchTime2 = if (phaseASwitchTime2?.isValidFloat() == true) phaseASwitchTime2 else null,
-                phaseASwitchTime3 = if (phaseASwitchTime3?.isValidFloat() == true) phaseASwitchTime3 else null,
-                phaseBSwitchTime1 = if (phaseBSwitchTime1?.isValidFloat() == true) phaseBSwitchTime1 else null,
-                phaseBSwitchTime2 = if (phaseBSwitchTime2?.isValidFloat() == true) phaseBSwitchTime2 else null,
-                phaseBSwitchTime3 = if (phaseBSwitchTime3?.isValidFloat() == true) phaseBSwitchTime3 else null,
-                phaseCSwitchTime1 = if (phaseCSwitchTime1?.isValidFloat() == true) phaseCSwitchTime1 else null,
-                phaseCSwitchTime2 = if (phaseCSwitchTime2?.isValidFloat() == true) phaseCSwitchTime2 else null,
-                phaseCSwitchTime3 = if (phaseCSwitchTime3?.isValidFloat() == true) phaseCSwitchTime3 else null
+                phaseATransitionResistance3 = if (isValidFloat(phaseATransitionResistance3)) phaseATransitionResistance3 else null,
+                phaseATransitionResistance4 = if (isValidFloat(phaseATransitionResistance4)) phaseATransitionResistance4 else null,
+                phaseBTransitionResistance3 = if (isValidFloat(phaseBTransitionResistance3)) phaseBTransitionResistance3 else null,
+                phaseBTransitionResistance4 = if (isValidFloat(phaseBTransitionResistance4)) phaseBTransitionResistance4 else null,
+                phaseCTransitionResistance3 = if (isValidFloat(phaseCTransitionResistance3)) phaseCTransitionResistance3 else null,
+                phaseCTransitionResistance4 = if (isValidFloat(phaseCTransitionResistance4)) phaseCTransitionResistance4 else null,
+                phaseASwitchTime1 = if (isValidFloat(phaseASwitchTime1)) phaseASwitchTime1 else null,
+                phaseASwitchTime2 = if (isValidFloat(phaseASwitchTime2)) phaseASwitchTime2 else null,
+                phaseASwitchTime3 = if (isValidFloat(phaseASwitchTime3)) phaseASwitchTime3 else null,
+                phaseBSwitchTime1 = if (isValidFloat(phaseBSwitchTime1)) phaseBSwitchTime1 else null,
+                phaseBSwitchTime2 = if (isValidFloat(phaseBSwitchTime2)) phaseBSwitchTime2 else null,
+                phaseBSwitchTime3 = if (isValidFloat(phaseBSwitchTime3)) phaseBSwitchTime3 else null,
+                phaseCSwitchTime1 = if (isValidFloat(phaseCSwitchTime1)) phaseCSwitchTime1 else null,
+                phaseCSwitchTime2 = if (isValidFloat(phaseCSwitchTime2)) phaseCSwitchTime2 else null,
+                phaseCSwitchTime3 = if (isValidFloat(phaseCSwitchTime3)) phaseCSwitchTime3 else null
             )
 
         } catch (e: Exception) {
@@ -2479,12 +2626,12 @@ data class DielectricLossMeasurementData(
                 c2DielectricLoss?.let { appendLine("C2介质损耗: $it %") }
                 c2Capacitance?.let { appendLine("C2电容量: $it") }
             } else {
-                appendLine("介质损耗: $dielectricLoss %")
-                appendLine("电容量: $capacitance")
+                appendLine("介质损耗: ${formatFloatValue(dielectricLoss)} %")
+                appendLine("电容量: ${formatFloatValue(capacitance)}")
             }
             appendLine()
 
-            appendLine("试验电压: $testVoltage")
+            appendLine("试验电压: ${formatFloatValue(testVoltage)}")
             appendLine("试验电流: $testCurrent")
             appendLine()
 
@@ -2518,7 +2665,7 @@ data class DielectricLossMeasurementData(
             if (testMethod == TestMethod.SELF_EXCITATION) {
                 appendLine("C1介质损耗: $dielectricLoss %")
             } else {
-                appendLine("介质损耗: $dielectricLoss %")
+                appendLine("介质损耗: ${formatFloatValue(dielectricLoss)} %")
             }
             if (rawData.size >= 12) {
                 appendLine("  原始数据: ${rawData.sliceArray(8..11).joinToString(" ") { "%02X".format(it) }}")
@@ -2528,7 +2675,7 @@ data class DielectricLossMeasurementData(
             if (testMethod == TestMethod.SELF_EXCITATION) {
                 appendLine("C1电容量: $capacitance")
             } else {
-                appendLine("电容量: $capacitance")
+                appendLine("电容量: ${formatFloatValue(capacitance)}")
             }
             if (rawData.size >= 16) {
                 appendLine("  原始数据: ${rawData.sliceArray(12..15).joinToString(" ") { "%02X".format(it) }}")
@@ -2557,7 +2704,7 @@ data class DielectricLossMeasurementData(
             }
 
             // 试验电压 [25:28] 4字节
-            appendLine("试验电压: $testVoltage")
+            appendLine("试验电压: ${formatFloatValue(testVoltage)}")
             if (rawData.size >= 29) {
                 appendLine("  原始数据: ${rawData.sliceArray(25..28).joinToString(" ") { "%02X".format(it) }}")
             }
@@ -2630,12 +2777,12 @@ class DielectricLossTesterParser : MeasurementDataParser {
 
             // [16:19] C2介质损耗% 4字节 float (非自激法时为0xFFFFFFFF)
             val c2DielectricLoss = buffer.float
-            val c2DielectricLossValue = if (c2DielectricLoss.isNaN() || c2DielectricLoss.isInfinite()) null else c2DielectricLoss
+            val c2DielectricLossValue = if (isValidFloat(c2DielectricLoss)) c2DielectricLoss else null
             println("DielectricLossTesterParser: C2介质损耗=$c2DielectricLossValue")
 
             // [20:23] C2电容量 4字节 float (非自激法时为0xFFFFFFFF)
             val c2Capacitance = buffer.float
-            val c2CapacitanceValue = if (c2Capacitance.isNaN() || c2Capacitance.isInfinite()) null else c2Capacitance
+            val c2CapacitanceValue = if (isValidFloat(c2Capacitance)) c2Capacitance else null
             println("DielectricLossTesterParser: C2电容量=$c2CapacitanceValue")
 
             // [24:24] 电容量单位 1字节
@@ -2749,8 +2896,8 @@ data class LoopResistanceMeasurementData(
         return buildString {
             appendLine("=== 回路电阻测试数据 ===")
             testTime?.let { appendLine("测试时间: $it") }
-            appendLine("电流: $current ${currentUnit.symbol}")
-            appendLine("电阻: $resistance ${resistanceUnit.symbol}")
+            appendLine("电流: ${formatFloatValue(current)} ${currentUnit.symbol}")
+            appendLine("电阻: ${formatFloatValue(resistance)} ${resistanceUnit.symbol}")
         }
     }
 
@@ -2767,7 +2914,7 @@ data class LoopResistanceMeasurementData(
             }
 
             // 电流 [7:10] 4字节
-            appendLine("电流: $current ${currentUnit.symbol}")
+            appendLine("电流: ${formatFloatValue(current)} ${currentUnit.symbol}")
             if (rawData.size >= 11) {
                 appendLine("  原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
             }
@@ -2779,7 +2926,7 @@ data class LoopResistanceMeasurementData(
             }
 
             // 电阻 [12:15] 4字节
-            appendLine("电阻: $resistance ${resistanceUnit.symbol}")
+            appendLine("电阻: ${formatFloatValue(resistance)} ${resistanceUnit.symbol}")
             if (rawData.size >= 16) {
                 appendLine("  原始数据: ${rawData.sliceArray(12..15).joinToString(" ") { "%02X".format(it) }}")
             }
@@ -4590,43 +4737,43 @@ class HvSwitchMechanicalTesterParser : MeasurementDataParser {
             // [205:208] A相线圈电流 4字节 float
             val phaseACoilCurrent = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [209:212] B相线圈电流 4字节 float
             val phaseBCoilCurrent = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [213:216] C相线圈电流 4字节 float
             val phaseCCoilCurrent = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [217:220] A相同相同期 4字节 float
             val phaseASynchronization = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [221:224] B相同相同期 4字节 float
             val phaseBSynchronization = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [225:228] C相同相同期 4字节 float
             val phaseCSynchronization = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [229:232] 相间同期 4字节 float
             val interPhaseSynchronization = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [233:236] 线圈电流波形采样点数N 4字节 int32
@@ -4646,7 +4793,7 @@ class HvSwitchMechanicalTesterParser : MeasurementDataParser {
                 // [237:240] 时间步长△t 4字节 float
                 timeStep = if (buffer.position() + 4 <= data.size) {
                     val value = buffer.float
-                    if (value.isNaN() || value.isInfinite()) null else value
+                    if (isValidFloat(value)) value else null
                 } else null
 
                 // [241:241] 时间步长单位 1字节
@@ -4677,105 +4824,105 @@ class HvSwitchMechanicalTesterParser : MeasurementDataParser {
             val phaseAStorageCurrent = if (baseOffset + 4 <= data.size) {
                 buffer.position(baseOffset)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [246+6*N:249+6*N] B相储能电流 4字节 float
             val phaseBStorageCurrent = if (baseOffset + 8 <= data.size) {
                 buffer.position(baseOffset + 4)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [250+6*N:253+6*N] C相储能电流 4字节 float
             val phaseCStorageCurrent = if (baseOffset + 12 <= data.size) {
                 buffer.position(baseOffset + 8)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [254+6*N:257+6*N] A相储能时间 4字节 float
             val phaseAStorageTime = if (baseOffset + 16 <= data.size) {
                 buffer.position(baseOffset + 12)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [258+6*N:261+6*N] B相储能时间 4字节 float
             val phaseBStorageTime = if (baseOffset + 20 <= data.size) {
                 buffer.position(baseOffset + 16)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [262+6*N:265+6*N] C相储能时间 4字节 float
             val phaseCStorageTime = if (baseOffset + 24 <= data.size) {
                 buffer.position(baseOffset + 20)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [266+6*N:269+6*N] A相合闸动作电压 4字节 float
             val phaseAClosingVoltage = if (baseOffset + 28 <= data.size) {
                 buffer.position(baseOffset + 24)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [270+6*N:273+6*N] B相合闸动作电压 4字节 float
             val phaseBClosingVoltage = if (baseOffset + 32 <= data.size) {
                 buffer.position(baseOffset + 28)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [274+6*N:277+6*N] C相合闸动作电压 4字节 float
             val phaseCClosingVoltage = if (baseOffset + 36 <= data.size) {
                 buffer.position(baseOffset + 32)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [278+6*N:281+6*N] A相分闸动作电压 4字节 float
             val phaseAOpeningVoltage = if (baseOffset + 40 <= data.size) {
                 buffer.position(baseOffset + 36)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [282+6*N:285+6*N] B相分闸动作电压 4字节 float
             val phaseBOpeningVoltage = if (baseOffset + 44 <= data.size) {
                 buffer.position(baseOffset + 40)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [286+6*N:289+6*N] C相分闸动作电压 4字节 float
             val phaseCOpeningVoltage = if (baseOffset + 48 <= data.size) {
                 buffer.position(baseOffset + 44)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [290+6*N:293+6*N] A相分闸反弹幅值 4字节 float
             val phaseAOpeningRebound = if (baseOffset + 52 <= data.size) {
                 buffer.position(baseOffset + 48)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [294+6*N:297+6*N] B相分闸反弹幅值 4字节 float
             val phaseBOpeningRebound = if (baseOffset + 56 <= data.size) {
                 buffer.position(baseOffset + 52)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [298+6*N:301+6*N] C相分闸反弹幅值 4字节 float
             val phaseCOpeningRebound = if (baseOffset + 60 <= data.size) {
                 buffer.position(baseOffset + 56)
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             println("HvSwitchMechanicalTesterParser: 解析成功")
@@ -4876,15 +5023,15 @@ class HvSwitchMechanicalTesterParser : MeasurementDataParser {
 
         return HvSwitchMechanicalMeasurementData.ContactData(
             coilType = coilType,
-            actionTime = if (actionTime.isNaN() || actionTime.isInfinite()) null else actionTime,
-            bounceTime = if (bounceTime.isNaN() || bounceTime.isInfinite()) null else bounceTime,
+            actionTime = if (isValidFloat(actionTime)) actionTime else null,
+            bounceTime = if (isValidFloat(bounceTime)) bounceTime else null,
             bounceCount = if (bounceCount == 0xFF) null else bounceCount,
-            metalShortCircuitTime = if (metalShortCircuitTime.isNaN() || metalShortCircuitTime.isInfinite()) null else metalShortCircuitTime,
-            noCurrentTime = if (noCurrentTime.isNaN() || noCurrentTime.isInfinite()) null else noCurrentTime,
+            metalShortCircuitTime = if (isValidFloat(metalShortCircuitTime)) metalShortCircuitTime else null,
+            noCurrentTime = if (isValidFloat(noCurrentTime)) noCurrentTime else null,
             closingResistance = if (closingResistance == 0xFFFF) null else closingResistance,
-            closingResistanceSwitchTime = if (closingResistanceSwitchTime.isNaN() || closingResistanceSwitchTime.isInfinite()) null else closingResistanceSwitchTime,
-            speed = if (speed.isNaN() || speed.isInfinite()) null else speed,
-            overTravel = if (overTravel.isNaN() || overTravel.isInfinite()) null else overTravel
+            closingResistanceSwitchTime = if (isValidFloat(closingResistanceSwitchTime)) closingResistanceSwitchTime else null,
+            speed = if (isValidFloat(speed)) speed else null,
+            overTravel = if (isValidFloat(overTravel)) overTravel else null
         )
     }
 
@@ -5121,11 +5268,17 @@ class WindingDeformationComprehensiveTesterParser : MeasurementDataParser {
         try {
             val data = message.data
             println("WindingDeformationComprehensiveTesterParser: 开始解析，数据长度=${data.size}")
+            println("WindingDeformationComprehensiveTesterParser: 数据区前100字节: ${data.take(100).joinToString(" ") { "%02X".format(it) }}")
 
             // 最小数据长度检查：7字节时间 + 基本数据
             if (data.size < 21) {
-                println("WindingDeformationComprehensiveTesterParser: 数据长度不足")
-                return null
+                val errorMsg = "数据长度不足，需要至少21字节，实际${data.size}字节"
+                println("WindingDeformationComprehensiveTesterParser: ❌ $errorMsg")
+                return ParseFailedMeasurementData(
+                    instrumentType = InstrumentType.WINDING_DEFORMATION_COMPREHENSIVE_TESTER,
+                    rawData = data,
+                    errorMessage = errorMsg
+                )
             }
 
             val buffer = ByteBuffer.wrap(data)
@@ -5170,8 +5323,10 @@ class WindingDeformationComprehensiveTesterParser : MeasurementDataParser {
             println("WindingDeformationComprehensiveTesterParser: 曲线3: $curve3Excitation → $curve3Response")
 
             // [17:20] 频响曲线点数N 4字节 float
-            val frequencyPointCount = buffer.float.toInt()
-            println("WindingDeformationComprehensiveTesterParser: 频响曲线点数=$frequencyPointCount")
+            val frequencyPointCountFloat = buffer.float
+            val frequencyPointCount = frequencyPointCountFloat.toInt()
+            println("WindingDeformationComprehensiveTesterParser: 频响曲线点数(float)=$frequencyPointCountFloat, (int)=$frequencyPointCount")
+            println("WindingDeformationComprehensiveTesterParser: 当前buffer位置=${buffer.position()}")
 
             // 解析频率序列和幅值曲线（如果N>0）
             var frequencySequence: List<Float>? = null
@@ -5180,46 +5335,78 @@ class WindingDeformationComprehensiveTesterParser : MeasurementDataParser {
             var amplitudeCurve3: List<Float>? = null
 
             if (frequencyPointCount > 0) {
+                println("WindingDeformationComprehensiveTesterParser: 开始读取频率和幅值数据，当前buffer位置=${buffer.position()}, 数据总长度=${data.size}")
+
                 // [21:20+4*N] 扫描频点序列 4*N字节
-                frequencySequence = if (buffer.position() + 4 * frequencyPointCount <= data.size) {
-                    List(frequencyPointCount) { buffer.float }
+                val freqSeqNeeded = buffer.position() + 4 * frequencyPointCount
+                println("WindingDeformationComprehensiveTesterParser: 频率序列需要: $freqSeqNeeded 字节")
+                frequencySequence = if (freqSeqNeeded <= data.size) {
+                    List(frequencyPointCount) {
+                        val value = buffer.float
+                        if (isValidFloat(value)) value else null
+                    }.filterNotNull()
                 } else {
-                    println("WindingDeformationComprehensiveTesterParser: 频率序列数据不足")
+                    println("WindingDeformationComprehensiveTesterParser: ❌ 频率序列数据不足，需要$freqSeqNeeded，实际${data.size}")
                     null
                 }
 
                 // [21+4*N:20+8*N] 扫频幅值曲线1 4*N字节
-                amplitudeCurve1 = if (buffer.position() + 4 * frequencyPointCount <= data.size) {
-                    List(frequencyPointCount) { buffer.float }
+                val amp1Needed = buffer.position() + 4 * frequencyPointCount
+                println("WindingDeformationComprehensiveTesterParser: 幅值曲线1需要: $amp1Needed 字节")
+                amplitudeCurve1 = if (amp1Needed <= data.size) {
+                    List(frequencyPointCount) {
+                        val value = buffer.float
+                        if (isValidFloat(value)) value else null
+                    }.filterNotNull()
                 } else {
-                    println("WindingDeformationComprehensiveTesterParser: 幅值曲线1数据不足")
+                    println("WindingDeformationComprehensiveTesterParser: ❌ 幅值曲线1数据不足，需要$amp1Needed，实际${data.size}")
                     null
                 }
 
                 // [21+8*N:20+12*N] 扫频幅值曲线2 4*N字节
-                amplitudeCurve2 = if (buffer.position() + 4 * frequencyPointCount <= data.size) {
-                    List(frequencyPointCount) { buffer.float }
+                val amp2Needed = buffer.position() + 4 * frequencyPointCount
+                println("WindingDeformationComprehensiveTesterParser: 幅值曲线2需要: $amp2Needed 字节")
+                amplitudeCurve2 = if (amp2Needed <= data.size) {
+                    List(frequencyPointCount) {
+                        val value = buffer.float
+                        if (isValidFloat(value)) value else null
+                    }.filterNotNull()
                 } else {
-                    println("WindingDeformationComprehensiveTesterParser: 幅值曲线2数据不足")
+                    println("WindingDeformationComprehensiveTesterParser: ❌ 幅值曲线2数据不足，需要$amp2Needed，实际${data.size}")
                     null
                 }
 
                 // [21+12*N:20+16*N] 扫频幅值曲线3 4*N字节
-                amplitudeCurve3 = if (buffer.position() + 4 * frequencyPointCount <= data.size) {
-                    List(frequencyPointCount) { buffer.float }
+                val amp3Needed = buffer.position() + 4 * frequencyPointCount
+                println("WindingDeformationComprehensiveTesterParser: 幅值曲线3需要: $amp3Needed 字节")
+                amplitudeCurve3 = if (amp3Needed <= data.size) {
+                    List(frequencyPointCount) {
+                        val value = buffer.float
+                        if (isValidFloat(value)) value else null
+                    }.filterNotNull()
                 } else {
-                    println("WindingDeformationComprehensiveTesterParser: 幅值曲线3数据不足")
+                    println("WindingDeformationComprehensiveTesterParser: ❌ 幅值曲线3数据不足，需要$amp3Needed，实际${data.size}")
                     null
                 }
+            } else {
+                println("WindingDeformationComprehensiveTesterParser: 频率点数为0，跳过频率和幅值数据读取")
             }
 
             // 计算相关系数数据的起始位置
             val correlationBaseOffset = 21 + 16 * frequencyPointCount
+            println("WindingDeformationComprehensiveTesterParser: 相关系数起始位置=$correlationBaseOffset, 需要总长度=${correlationBaseOffset + 80}")
+            println("WindingDeformationComprehensiveTesterParser: 当前buffer位置=${buffer.position()}, 数据总长度=${data.size}")
 
             // 检查是否有足够的数据读取相关系数
-            if (correlationBaseOffset + 80 > data.size) {
-                println("WindingDeformationComprehensiveTesterParser: 相关系数数据不足")
-                return null
+            val hasCorrelationData = correlationBaseOffset + 80 <= data.size
+            if (!hasCorrelationData) {
+                val errorMsg = "相关系数数据不足，需要${correlationBaseOffset + 80}字节，实际${data.size}字节"
+                println("WindingDeformationComprehensiveTesterParser: ❌ $errorMsg")
+                return ParseFailedMeasurementData(
+                    instrumentType = InstrumentType.WINDING_DEFORMATION_COMPREHENSIVE_TESTER,
+                    rawData = data,
+                    errorMessage = errorMsg
+                )
             }
 
             buffer.position(correlationBaseOffset)
@@ -5357,9 +5544,14 @@ class WindingDeformationComprehensiveTesterParser : MeasurementDataParser {
             )
 
         } catch (e: Exception) {
-            println("WindingDeformationComprehensiveTesterParser: 解析失败 - ${e.message}")
+            val errorMsg = "解析异常: ${e.message}"
+            println("WindingDeformationComprehensiveTesterParser: ❌ $errorMsg")
             e.printStackTrace()
-            return null
+            return ParseFailedMeasurementData(
+                instrumentType = InstrumentType.WINDING_DEFORMATION_COMPREHENSIVE_TESTER,
+                rawData = message.data,
+                errorMessage = errorMsg
+            )
         }
     }
 
@@ -5602,7 +5794,7 @@ class WindingDeformationImpedanceTesterParser : MeasurementDataParser {
             // [12:15] 频率 4字节 float
             val frequency = if (buffer.position() + 4 <= data.size) {
                 val freq = buffer.float
-                if (freq.isNaN() || freq.isInfinite()) null else freq
+                if (isValidFloat(freq)) freq else null
             } else null
             println("WindingDeformationImpedanceTesterParser: 频率=$frequency Hz")
 
@@ -5624,37 +5816,37 @@ class WindingDeformationImpedanceTesterParser : MeasurementDataParser {
             // [100:103] 三相短路损耗 4字节 float（三相测试时必备）
             val threePhaseShortCircuitLoss = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [104:107] 三相阻抗电压% 4字节 float（三相测试时必备）
             val threePhaseImpedanceVoltagePercent = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [108:111] 三相短路阻抗 4字节 float（三相测试时必备）
             val threePhaseShortCircuitImpedance = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [112:115] A相短路损耗 4字节 float
             val phaseAShortCircuitLoss = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [116:119] B相短路损耗 4字节 float
             val phaseBShortCircuitLoss = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [120:123] C相短路损耗 4字节 float
             val phaseCShortCircuitLoss = if (buffer.position() + 4 <= data.size) {
                 val value = buffer.float
-                if (value.isNaN() || value.isInfinite()) null else value
+                if (isValidFloat(value)) value else null
             } else null
 
             // [124:143] 预留 20字节（忽略）
@@ -5729,13 +5921,13 @@ class WindingDeformationImpedanceTesterParser : MeasurementDataParser {
         println("WindingDeformationImpedanceTesterParser: ${phaseName}相 - 电压=$voltage V, 电流=$current A, 功率=$power W")
 
         return WindingDeformationImpedanceMeasurementData.PhaseData(
-            voltage = if (voltage.isNaN() || voltage.isInfinite()) null else voltage,
-            current = if (current.isNaN() || current.isInfinite()) null else current,
-            power = if (power.isNaN() || power.isInfinite()) null else power,
-            reactance = if (reactance.isNaN() || reactance.isInfinite()) null else reactance,
-            impedance = if (impedance.isNaN() || impedance.isInfinite()) null else impedance,
-            phase = if (phase.isNaN() || phase.isInfinite()) null else phase,
-            impedancePercent = if (impedancePercent.isNaN() || impedancePercent.isInfinite()) null else impedancePercent
+            voltage = if (isValidFloat(voltage)) voltage else null,
+            current = if (isValidFloat(current)) current else null,
+            power = if (isValidFloat(power)) power else null,
+            reactance = if (isValidFloat(reactance)) reactance else null,
+            impedance = if (isValidFloat(impedance)) impedance else null,
+            phase = if (isValidFloat(phase)) phase else null,
+            impedancePercent = if (isValidFloat(impedancePercent)) impedancePercent else null
         )
     }
 
@@ -6045,6 +6237,7 @@ data class SF6DetectorMeasurementData(
         MOISTURE_PURITY(0x14, "SF6微水纯度检测仪"),
         MOISTURE_DECOMPOSITION(0x15, "SF6微水分解产物检测仪"),
         PURITY_DECOMPOSITION(0x16, "SF6纯度分解产物检测仪"),
+        DENSITY_RELAY_TESTER(0x1E, "SF6密度继电器校验仪"),
         UNKNOWN(0xFF, "未知");
 
         companion object {
@@ -7161,8 +7354,8 @@ data class GroundingContinuityResistanceMeasurementData(
         return buildString {
             appendLine("=== 接地导通电阻测试数据 ===")
             testTime?.let { appendLine("测试时间: $it") }
-            appendLine("电流: $current ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
-            appendLine("电阻: $resistance ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            appendLine("电流: ${formatFloatValue(current)} ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+            appendLine("电阻: ${formatFloatValue(resistance)} ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
             measurementLocation?.let { appendLine("测量位置: $it") }
         }
     }
@@ -7180,7 +7373,7 @@ data class GroundingContinuityResistanceMeasurementData(
             }
 
             // 电流 [7:10] 4字节
-            appendLine("电流: $current ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
+            appendLine("电流: ${formatFloatValue(current)} ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
             if (rawData.size >= 11) {
                 appendLine("  原始数据: ${rawData.sliceArray(7..10).joinToString(" ") { "%02X".format(it) }}")
             }
@@ -7192,7 +7385,7 @@ data class GroundingContinuityResistanceMeasurementData(
             }
 
             // 电阻 [12:15] 4字节
-            appendLine("电阻: $resistance ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            appendLine("电阻: ${formatFloatValue(resistance)} ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
             if (rawData.size >= 16) {
                 appendLine("  原始数据: ${rawData.sliceArray(12..15).joinToString(" ") { "%02X".format(it) }}")
             }
@@ -7369,8 +7562,8 @@ data class GroundGridResistanceMeasurementData(
             appendLine("正向电流I0: $currentI0 ${UniversalUnitMapper.getSymbol(currentUnit.code)}")
             currentI1?.let { appendLine("反向电流I1: $it ${UniversalUnitMapper.getSymbol(currentUnit.code)}") }
             currentI2?.let { appendLine("干扰电流I2: $it ${UniversalUnitMapper.getSymbol(currentUnit.code)}") }
-            appendLine("电阻: $resistance ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
-            appendLine("电抗: $reactance ${UniversalUnitMapper.getSymbol(reactanceUnit.code)}")
+            appendLine("电阻: ${formatFloatValue(resistance)} ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            appendLine("电抗: ${formatFloatValue(reactance)} ${UniversalUnitMapper.getSymbol(reactanceUnit.code)}")
             appendLine("阻抗: $impedance ${UniversalUnitMapper.getSymbol(impedanceUnit.code)}")
         }
     }
@@ -7434,7 +7627,7 @@ data class GroundGridResistanceMeasurementData(
             }
 
             // 电阻 [29:32] 4字节
-            appendLine("电阻: $resistance ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
+            appendLine("电阻: ${formatFloatValue(resistance)} ${UniversalUnitMapper.getSymbol(resistanceUnit.code)}")
             if (rawData.size >= 33) {
                 appendLine("  原始数据: ${rawData.sliceArray(29..32).joinToString(" ") { "%02X".format(it) }}")
             }
@@ -7446,7 +7639,7 @@ data class GroundGridResistanceMeasurementData(
             }
 
             // 电抗 [34:37] 4字节
-            appendLine("电抗: $reactance ${UniversalUnitMapper.getSymbol(reactanceUnit.code)}")
+            appendLine("电抗: ${formatFloatValue(reactance)} ${UniversalUnitMapper.getSymbol(reactanceUnit.code)}")
             if (rawData.size >= 38) {
                 appendLine("  原始数据: ${rawData.sliceArray(34..37).joinToString(" ") { "%02X".format(it) }}")
             }
@@ -7518,7 +7711,7 @@ class GroundGridResistanceTesterParser : MeasurementDataParser {
             // [20:23] 反向电流I1 4字节 float（可选）
             val currentI1 = if (data.size >= 24) {
                 val i1 = buffer.float
-                if (i1.isNaN() || i1.isInfinite()) null else i1
+                if (isValidFloat(i1)) i1 else null
             } else {
                 null
             }
@@ -7527,7 +7720,7 @@ class GroundGridResistanceTesterParser : MeasurementDataParser {
             // [24:27] 干扰电流I2 4字节 float（可选）
             val currentI2 = if (data.size >= 28) {
                 val i2 = buffer.float
-                if (i2.isNaN() || i2.isInfinite()) null else i2
+                if (isValidFloat(i2)) i2 else null
             } else {
                 null
             }
@@ -7630,8 +7823,5 @@ class GroundGridResistanceTesterParser : MeasurementDataParser {
 }
 
 // TODO: 根据需要添加其他仪器类型的测量数据类
-// 例如：
-// - 其他特殊仪器的测量数据
-// 等等...
 
 

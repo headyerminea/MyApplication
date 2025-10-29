@@ -34,6 +34,8 @@ enum class InstrumentType(val code: Int, val displayName: String) {
     DISSOLVED_GAS_IN_OIL_DETECTOR(0x1B, "油中溶解气体检测仪"),
     THYRISTOR_TESTER(0x1C, "晶闸管测试仪"),
     CAPACITANCE_INDUCTANCE_TESTER(0x1D, "电容电感测试仪"),
+    SF6_DENSITY_RELAY_TESTER(0x1E, "SF6密度继电器校验仪"),
+
     UNKNOWN(0xFF, "未知设备");
 
     companion object {
